@@ -30,4 +30,4 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci.yml
     with:
-      ref: release-please--branches--main--components--ai-for-developers-project-386
+      ref: release-please--branches--main--components--ai-for-developers-project-387

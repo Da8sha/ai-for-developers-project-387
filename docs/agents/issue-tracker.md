@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
+Issues and specs for this repo live as GitHub issues in `Da8sha/ai-for-developers-project-387`. Use the `gh` CLI for all operations. The original specification (#13) and wayfinder map (#4) of the first project live in `Da8sha/ai-for-developers-project-386` and are historical references only — do not file new issues there.
 
 ## Conventions
 

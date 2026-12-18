@@ -1,7 +1,7 @@
 # Календарь звонков (продолжение)
 
 Ссылка на готовое приложение: https://
-dar8sy-ai-for-developers-project-386.onrender.com/
+dar8sy-ai-for-developers-project-387.onrender.com/
 
 [![hexlet-check](https://github.com/Da8sha/ai-for-developers-project-387/actions/workflows/hexlet-check.yml/badge.svg)](https://github.com/Da8sha/ai-for-developers-project-387/actions)
 

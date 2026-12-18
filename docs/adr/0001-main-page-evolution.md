@@ -43,4 +43,4 @@
 - `GLOSSARY.md`: Main Page, EventType, TimeSlot, Booking, Attendee, Owner, Public/Owner API
 - `tsp/main.tsp`: `PublicEventTypes.getAvailability`, `PublicBookings.create`
 - `src/mockData.ts`: `generateTimeSlots(durationMinutes)` — 10:00–17:00, пн–пт, лимит 24
-- GitHub: карта проекта [#4](https://github.com/Da8sha/ai-for-developers-project-386/issues/4), спецификация [#13](https://github.com/Da8sha/ai-for-developers-project-386/issues/13); см. [`../traceability.md`](../traceability.md)
+- GitHub (первый проект, 386): исходная карта проекта [#4](https://github.com/Da8sha/ai-for-developers-project-386/issues/4), исходная спецификация [#13](https://github.com/Da8sha/ai-for-developers-project-386/issues/13); см. [`../traceability.md`](../traceability.md)

@@ -25,4 +25,4 @@
 
 ## Связи
 
-- Спецификация [#13](https://github.com/Da8sha/ai-for-developers-project-386/issues/13) (§2, §4 Owner API, §7), карта проекта [#4](https://github.com/Da8sha/ai-for-developers-project-386/issues/4); тикеты — [#9](https://github.com/Da8sha/ai-for-developers-project-386/issues/9), см. [`../traceability.md`](../traceability.md)
+- Исходная спецификация первого проекта (386) [#13](https://github.com/Da8sha/ai-for-developers-project-386/issues/13) (§2, §4 Owner API, §7), исходная карта проекта (386) [#4](https://github.com/Da8sha/ai-for-developers-project-386/issues/4); тикеты первого проекта — [#9](https://github.com/Da8sha/ai-for-developers-project-386/issues/9), см. [`../traceability.md`](../traceability.md)

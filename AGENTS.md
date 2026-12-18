@@ -1,4 +1,4 @@
-# AGENTS.md — ai-for-developers-project-386
+# AGENTS.md — ai-for-developers-project-387
 
 ## Stack & layout
 
@@ -69,7 +69,7 @@ Never edit `src/sdk/**` or `tsp-output/**` by hand — change `tsp/main.tsp` and
 
 ### Issue tracker
 
-Issues live in GitHub Issues. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues in `Da8sha/ai-for-developers-project-387` (this repo; do not file into the first project's repo 386). See `docs/agents/issue-tracker.md`. The original specification (#13) and wayfinder map (#4) of the first project remain in 386 and are linked as historical references from `GLOSSARY.md`, `docs/traceability.md` and `docs/adr/`.
 
 ### Triage labels
 

@@ -30,4 +30,4 @@
 
 ## Связи
 
-- Спецификация [#13](https://github.com/Da8sha/ai-for-developers-project-386/issues/13) (§5), карта проекта [#4](https://github.com/Da8sha/ai-for-developers-project-386/issues/4); проверка — `src/mockData.test.ts`, см. [`../traceability.md`](../traceability.md)
+- Исходная спецификация первого проекта (386) [#13](https://github.com/Da8sha/ai-for-developers-project-386/issues/13) (§5), исходная карта проекта (386) [#4](https://github.com/Da8sha/ai-for-developers-project-386/issues/4); проверка — `src/mockData.test.ts`, см. [`../traceability.md`](../traceability.md)

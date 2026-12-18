@@ -1,7 +1,8 @@
 # Связи спецификации (реестр трассировки)
 
-Спецификация: [#13 «Спецификация проекта»](https://github.com/Da8sha/ai-for-developers-project-386/issues/13) (OPEN).
-Карта проекта: [#4 «Wayfinder Map»](https://github.com/Da8sha/ai-for-developers-project-386/issues/4) (OPEN, `#13` и `#12` — sub-issues).
+Исходная спецификация первого проекта (репозиторий 386): [#13 «Спецификация проекта»](https://github.com/Da8sha/ai-for-developers-project-386/issues/13) (OPEN).
+Исходная карта проекта (386): [#4 «Wayfinder Map»](https://github.com/Da8sha/ai-for-developers-project-386/issues/4) (OPEN, `#13` и `#12` — sub-issues).
+Новые тикеты ведутся в трекере текущего проекта — `Da8sha/ai-for-developers-project-387`; номера тикетов в таблице ниже — тикеты первого проекта (386).
 Источники правды: [`GLOSSARY.md`](../GLOSSARY.md), [`tsp/main.tsp`](../tsp/main.tsp), ADR-0001…0005 в [`docs/adr/`](adr/), [`README.md`](../README.md).
 
 ## Тикеты реализации ↔ спецификация ↔ тесты

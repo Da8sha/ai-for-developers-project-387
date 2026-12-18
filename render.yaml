@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: ai-for-developers-386
+    name: ai-for-developers-387
     runtime: docker
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
