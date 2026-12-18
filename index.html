@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Календарь звонков — бронирование встреч</title>
+  </head>
+  <body>
+    <header class="header">
+      <div class="container">
+        <h1>Календарь звонков</h1>
+        <p class="subtitle">
+          Выберите тип встречи и забронируйте удобное время — без регистрации
+        </p>
+        <span class="badge">демо данные</span>
+        <span
+          id="health-status"
+          class="health-status health-unknown"
+          role="status"
+        >
+          <span class="health-dot"></span
+          ><span class="health-text">API: проверка…</span>
+        </span>
+        <div class="hero-actions">
+          <a href="#event-types-section" class="btn" id="cta-book"
+            >Выбрать время</a
+          >
+          <button type="button" class="btn btn-secondary" id="owner-cta">
+            Я — владелец
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <section id="how-it-works">
+        <h2>Как это работает</h2>
+        <div class="steps">
+          <article class="card step">
+            <div class="step-number">1</div>
+            <h3>Выберите тип встречи</h3>
+            <p class="muted">
+              15 мин интро, 30 мин звонок или 60 мин консультация — с описанием
+              и длительностью
+            </p>
+          </article>
+          <article class="card step">
+            <div class="step-number">2</div>
+            <h3>Выберите время</h3>
+            <p class="muted">
+              Доступные слоты на ближайшую неделю с учётом вашего часового пояса
+            </p>
+          </article>
+          <article class="card step">
+            <div class="step-number">3</div>
+            <h3>Подтвердите бронирование</h3>
+            <p class="muted">
+              Укажите имя и email — без регистрации. Получите подтверждение
+              сразу
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section id="event-types-section">
+        <h2>Типы встреч</h2>
+        <div id="event-types" class="cards"></div>
+      </section>
+
+      <section id="availability-section" class="hidden">
+        <h2>Доступное время</h2>
+        <p id="availability-meta" class="muted"></p>
+        <div id="time-slots" class="slots"></div>
+        <button type="button" class="btn btn-secondary hidden" id="slots-more">
+          Показать ещё 24
+        </button>
+      </section>
+
+      <section id="booking-section" class="hidden">
+        <button
+          type="button"
+          class="btn btn-secondary back-to-slots"
+          id="back-to-slots"
+        >
+          ← Выбрать другое время
+        </button>
+        <h2>Бронирование</h2>
+        <div class="booking-layout">
+          <form id="booking-form" class="card form-card" novalidate>
+            <div class="field">
+              <label for="name">Имя</label>
+              <input
+                id="name"
+                name="name"
+                type="text"
+                required
+                placeholder="Иван Иванов"
+              />
+            </div>
+            <div class="field">
+              <label for="email">Email</label>
+              <input
+                id="email"
+                name="email"
+                type="email"
+                required
+                placeholder="ivan@example.com"
+              />
+            </div>
+            <div class="field">
+              <label for="startAt">Выбранный слот</label>
+              <input
+                id="startAt"
+                name="startAt"
+                type="text"
+                readonly
+                required
+              />
+            </div>
+            <div class="field">
+              <label for="timezone">Часовой пояс</label>
+              <select id="timezone" name="timezone" required>
+                <option value="Europe/Moscow">Europe/Moscow</option>
+                <option value="UTC">UTC</option>
+                <option value="Europe/Berlin">Europe/Berlin</option>
+                <option value="Europe/London">Europe/London</option>
+                <option value="America/New_York">America/New_York</option>
+                <option value="Asia/Tokyo">Asia/Tokyo</option>
+                <option value="Asia/Yerevan">Asia/Yerevan</option>
+              </select>
+            </div>
+            <button type="submit" class="btn">Подтвердить бронирование</button>
+            <p id="form-error" class="error hidden"></p>
+          </form>
+          <div id="booking-result" class="card hidden"></div>
+        </div>
+      </section>
+
+      <section id="owner-section" class="hidden">
+        <h2>Управление типами событий (владелец)</h2>
+        <p class="muted">
+          Доступно только владельцу. Создавайте и редактируйте типы встреч.
+        </p>
+        <form id="owner-form" class="card form-card">
+          <input type="hidden" id="owner-edit-id" />
+          <div class="field">
+            <label for="owner-title">Название *</label>
+            <input
+              id="owner-title"
+              type="text"
+              required
+              placeholder="Например: 30 мин звонок"
+              maxlength="100"
+            />
+          </div>
+          <div class="field">
+            <label for="owner-slug">Slug (ID) *</label>
+            <input
+              id="owner-slug"
+              type="text"
+              required
+              placeholder="30min-call"
+              pattern="[a-z0-9-]{1,64}"
+            />
+            <span class="muted" style="font-size: 12px"
+              >Автоген из названия, можно редактировать. Только a-z 0-9 -</span
+            >
+          </div>
+          <div class="field">
+            <label for="owner-description">Описание</label>
+            <textarea
+              id="owner-description"
+              rows="2"
+              placeholder="Короткое описание"
+              style="
+                padding: 8px 10px;
+                border: 1px solid var(--border);
+                border-radius: 8px;
+                font-family: inherit;
+                font-size: 14px;
+              "
+            ></textarea>
+          </div>
+          <div class="field">
+            <label for="owner-duration">Длительность, минут *</label>
+            <input
+              id="owner-duration"
+              type="number"
+              required
+              min="5"
+              max="480"
+              placeholder="30"
+            />
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <button type="submit" class="btn" id="owner-submit">Создать</button>
+            <button
+              type="button"
+              class="btn btn-secondary hidden"
+              id="owner-cancel"
+            >
+              Отмена
+            </button>
+          </div>
+          <p id="owner-form-error" class="error hidden"></p>
+          <p
+            id="owner-form-success"
+            class="success hidden"
+            style="font-size: 13px"
+          ></p>
+        </form>
+        <div id="owner-list" class="cards" style="margin-top: 16px"></div>
+        <div id="owner-bookings" style="margin-top: 24px">
+          <h3>Бронирования</h3>
+          <div id="owner-bookings-list" class="cards"></div>
+        </div>
+      </section>
+
+      <section id="benefits">
+        <h2>Преимущества</h2>
+        <div class="steps">
+          <article class="card step">
+            <div class="step-number">✓</div>
+            <h3>Без регистрации</h3>
+            <p class="muted">Гость бронирует по имени и email — без аккаунта</p>
+          </article>
+          <article class="card step">
+            <div class="step-number">◷</div>
+            <h3>Таймзона гостя</h3>
+            <p class="muted">
+              Слоты показываются в вашей таймзоне, хранение в UTC
+            </p>
+          </article>
+          <article class="card step">
+            <div class="step-number">⚡</div>
+            <h3>Анти-овербукинг</h3>
+            <p class="muted">Пересекающиеся брони по владельцу блокируются</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="faq">
+        <h2>FAQ</h2>
+        <details class="card">
+          <summary>Сколько длится встреча?</summary>
+          <p class="muted">
+            Длительность берётся из типа события: 15, 30 или 60 минут, задаётся
+            владельцем.
+          </p>
+        </details>
+        <details class="card">
+          <summary>Как отменить бронирование?</summary>
+          <p class="muted">
+            Владелец отменяет в разделе «Я — владелец» → Бронирования, без email
+            подтверждения.
+          </p>
+        </details>
+        <details class="card">
+          <summary>В какой таймзоне слоты?</summary>
+          <p class="muted">
+            Генерация 09:00–18:00 пн-пт в Europe/Moscow, отображение — в вашей
+            выбранной таймзоне.
+          </p>
+        </details>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite">
+      Раздел владельца в разработке — пока выберите тип встречи ниже
+    </div>
+
+    <div
+      id="conflict-banner"
+      class="conflict-banner hidden"
+      role="alert"
+      aria-live="assertive"
+    >
+      <span>Это время уже занято. Выберите другой слот.</span>
+      <button type="button" id="conflict-close" class="btn btn-secondary">
+        Закрыть
+      </button>
+    </div>
+
+    <footer class="footer">
+      <div class="container">
+        <span
+          >API спека: <code>tsp/main.tsp</code> &middot; OpenAPI генерируется
+          командой <code>npm run typespec:compile</code></span
+        >
+      </div>
+    </footer>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

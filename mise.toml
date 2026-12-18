@@ -1,0 +1,54 @@
+[tools]
+actionlint = "latest"
+hk = "latest"
+node = "26"
+vp = "latest"
+zizmor = "latest"
+
+[tasks.dev]
+description = "Запустить dev сервер (Vite на 5173)"
+run = "npm run dev"
+
+[tasks.build]
+description = "Сборка (tsc + vite build)"
+run = "npm run build"
+
+[tasks.preview]
+description = "Превью собранного сайта (4173)"
+run = "npm run preview"
+
+[tasks.typecheck]
+description = "Проверка типов"
+run = "npm run typecheck"
+
+[tasks.smoke]
+description = "Дымовой тест: сборка + проверка что приложение отвечает 200"
+run = "npm run smoke"
+
+[tasks.lint]
+description = "Линт (eslint + prettier check)"
+run = "npx eslint . && npx prettier --check ."
+
+[tasks.check]
+description = "Все быстрые проверки (hk: actionlint + eslint + prettier + tsc)"
+run = "hk check --all"
+
+[tasks."check:full"]
+description = "Единая проверка: генерация+diff, lint, typecheck, unit, HTTP, build, E2E с backend"
+run = "npm run check:full"
+
+[tasks."check:fix"]
+description = "Автофиксы (eslint --fix + prettier --write)"
+run = "hk fix --all"
+
+[tasks.generate]
+description = "Генерация OpenAPI из TypeSpec + SDK из OpenAPI"
+run = "npm run generate"
+
+[tasks."generate:check"]
+description = "Проверка актуальности сгенерированных файлов"
+run = "npm run generate:check"
+
+[tasks."smoke:preview"]
+description = "Дымовой тест без сборки (требует dist/)"
+run = "npm run smoke:preview"

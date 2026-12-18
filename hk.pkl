@@ -1,0 +1,54 @@
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+// Using a coding agent? See https://hk.jdx.dev/agents
+
+local linters = new Mapping {
+    ["actionlint"] = Builtins.actionlint
+    ["eslint"] = (Builtins.eslint) {
+        // eslint установлен через npm, а не через mise, поэтому используем npx
+        check = "npx eslint {{files}}"
+        fix = "npx eslint --fix {{files}}"
+    }
+    ["prettier"] = (Builtins.prettier) {
+        check = "npx prettier --check {{files}}"
+        fix = "npx prettier --write {{files}}"
+    }
+    ["tsc"] = (Builtins.tsc) {
+        check = "npx tsc --noEmit -p tsconfig.json"
+    }
+    // ["vp_check"] отключён — требует tsrs-lint
+    // ["vp_check"] = Builtins.vp_check
+    // ["vp_fmt"] отключён — конфликтует с prettier, нет конфига
+    // ["vp_fmt"] = Builtins.vp_fmt
+    // ["vp_lint"] отключён — требует tsrs-lint (Rust), которого нет в проекте
+    // ["vp_lint"] = Builtins.vp_lint
+    // ["zizmor"] отключён — конфликтует с hexlet-check.yml (нельзя править)
+    // ["zizmor"] = Builtins.zizmor
+}
+
+// Явные хуки нужны, чтобы шаг mise-check запускался только на pre-commit
+// и не вызывал рекурсию: mise run check (hk check --all) запускает хук "check",
+// который не содержит mise-check.
+hooks {
+    ["check"] {
+        steps = linters
+    }
+    ["fix"] {
+        fix = true
+        steps = linters
+    }
+    ["pre-commit"] {
+        fix = true
+        stash = "git"
+        steps {
+            for (k, v in linters) {
+                [k] = v
+            }
+            ["mise-check"] {
+                // эквивалент mise run check (hk check --all), но без зависимости от mise.toml
+                // чтобы не ломаться когда mise.toml в unstaged и попал в stash
+                check = "hk check --all"
+            }
+        }
+    }
+}

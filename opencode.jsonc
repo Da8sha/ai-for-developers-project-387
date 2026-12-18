@@ -1,0 +1,31 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "render": {
+        "type": "remote",
+        "url": "https://mcp.render.com/mcp",
+        "oauth": false,
+        "headers": {
+          "Authorization": "Bearer {env:RENDER_API_KEY}",
+        },
+      },
+      "render-local": {
+        "type": "local",
+        "command": [
+          "docker",
+          "run",
+          "-i",
+          "--rm",
+          "-e",
+          "RENDER_API_KEY",
+          "ghcr.io/render-oss/render-mcp-server",
+        ],
+        "environment": {
+          "RENDER_API_KEY": "{env:RENDER_API_KEY}",
+        },
+        "disabled": true,
+      },
+    },
+  },
+}
