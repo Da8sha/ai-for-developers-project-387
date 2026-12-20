@@ -54,7 +54,7 @@ jobs:
 
       - name: Setup Node.js 24
         if: steps.trigger.outputs.matched == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 24
 
@@ -63,7 +63,7 @@ jobs:
       # для push/PR используется только AGENT_GITHUB_TOKEN.
       - name: Checkout
         if: steps.trigger.outputs.matched == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
           persist-credentials: false
