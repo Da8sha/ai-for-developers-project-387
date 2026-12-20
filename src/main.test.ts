@@ -29,7 +29,7 @@ function setupDom(): void {
         </div>
       </section>
       <section id="event-types-section"><div id="event-types"></div></section>
-      <section id="availability-section" class="hidden"><div id="time-slots"></div><p id="availability-meta"></p><button id="slots-more" class="hidden">Показать ещё 24</button></section>
+      <section id="availability-section" class="hidden"><p id="availability-meta"></p><div id="slots-pagination" class="slots-pagination"><div class="slots-nav-side"><button type="button" class="slots-arrow" id="slots-first" disabled>«</button><button type="button" class="slots-arrow" id="slots-prev" disabled>‹</button></div><div id="time-slots" class="slots"></div><div class="slots-nav-side"><button type="button" class="slots-arrow" id="slots-next" disabled>›</button><button type="button" class="slots-arrow" id="slots-last" disabled>»</button></div></div></section>
       <section id="booking-section" class="hidden">
         <button type="button" id="back-to-slots">← Выбрать другое время</button>
         <form id="booking-form"><input id="name"/><input id="email"/><input id="startAt"/><select id="timezone"><option value="Europe/Moscow">Europe/Moscow</option><option value="UTC">UTC</option></select><p id="form-error" class="hidden"></p></form>
@@ -470,6 +470,180 @@ describe("Главная страница", () => {
     slot?.click();
     expect(booking?.classList.contains("hidden")).toBe(false);
     expect(availability?.classList.contains("hidden")).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  function slotsResponse(count: number): Response {
+    const base = Date.UTC(2026, 11, 21, 6, 0, 0);
+    const slots = Array.from({ length: count }, (_, i) => ({
+      startAt: new Date(base + i * 30 * 60 * 1000).toISOString(),
+      endAt: new Date(base + (i + 1) * 30 * 60 * 1000).toISOString(),
+    }));
+    return new Response(JSON.stringify(slots), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  function eventTypesResponse(): Response {
+    return new Response(
+      JSON.stringify([
+        {
+          id: "evt_1",
+          ownerId: "owner_1",
+          title: "30 мин",
+          slug: "30min-call",
+          durationMinutes: 30,
+          status: "active",
+          createdAt: "2026-01-10T10:00:00Z",
+          updatedAt: "2026-01-10T10:00:00Z",
+        },
+      ]),
+      {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+  }
+
+  it("пагинация слотов: по 24 на страницу, стрелки и двойные стрелки с границами", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u =
+          typeof url === "string"
+            ? url
+            : String((url as { url?: string })?.url ?? url);
+        if (u.includes("/availability")) return slotsResponse(60);
+        return eventTypesResponse();
+      }),
+    );
+    vi.resetModules();
+    setupDom();
+    Element.prototype.scrollIntoView = vi.fn();
+    await import("./main");
+    await vi.advanceTimersByTimeAsync(100);
+
+    document.querySelector<HTMLElement>(".event-card")?.click();
+    await vi.advanceTimersByTimeAsync(100);
+
+    const first = document.getElementById("slots-first") as HTMLButtonElement;
+    const prev = document.getElementById("slots-prev") as HTMLButtonElement;
+    const next = document.getElementById("slots-next") as HTMLButtonElement;
+    const last = document.getElementById("slots-last") as HTMLButtonElement;
+    const slots = () => document.querySelectorAll("#time-slots .slot");
+
+    expect(slots().length).toBe(24);
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
+    expect(last.disabled).toBe(false);
+    const page1First = slots()[0]?.textContent;
+
+    next.click();
+    expect(slots().length).toBe(24);
+    expect(first.disabled).toBe(false);
+    expect(prev.disabled).toBe(false);
+    expect(next.disabled).toBe(false);
+    expect(last.disabled).toBe(false);
+    expect(slots()[0]?.textContent).not.toBe(page1First);
+
+    last.click();
+    expect(slots().length).toBe(12);
+    expect(first.disabled).toBe(false);
+    expect(prev.disabled).toBe(false);
+    expect(next.disabled).toBe(true);
+    expect(last.disabled).toBe(true);
+
+    prev.click();
+    expect(slots().length).toBe(24);
+    expect(next.disabled).toBe(false);
+    expect(last.disabled).toBe(false);
+
+    first.click();
+    expect(slots().length).toBe(24);
+    expect(slots()[0]?.textContent).toBe(page1First);
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+
+    expect(
+      document.getElementById("slots-pagination")?.classList,
+    ).not.toContain("hidden");
+    vi.unstubAllGlobals();
+  });
+
+  it("«Выбрать другое время» возвращает на страницу выбранного слота", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u =
+          typeof url === "string"
+            ? url
+            : String((url as { url?: string })?.url ?? url);
+        if (u.includes("/public/bookings")) {
+          return new Response(
+            JSON.stringify({
+              id: "booking_1",
+              eventTypeId: "evt_1",
+              ownerId: "owner_1",
+              attendee: { name: "Ivan", email: "ivan@example.com" },
+              startAt: "2026-12-22T03:00:00.000Z",
+              endAt: "2026-12-22T03:30:00.000Z",
+              timezone: "Europe/Moscow",
+              status: "confirmed",
+              createdAt: "2026-12-20T00:00:00Z",
+            }),
+            { status: 201, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (u.includes("/availability")) return slotsResponse(60);
+        return eventTypesResponse();
+      }),
+    );
+    vi.resetModules();
+    setupDom();
+    Element.prototype.scrollIntoView = vi.fn();
+    await import("./main");
+    await vi.advanceTimersByTimeAsync(100);
+
+    document.querySelector<HTMLElement>(".event-card")?.click();
+    await vi.advanceTimersByTimeAsync(100);
+    document.getElementById("slots-next")?.click();
+
+    const page2First =
+      document.querySelector<HTMLElement>("#time-slots .slot")?.textContent;
+    const slot = document.querySelectorAll<HTMLElement>("#time-slots .slot")[5];
+    slot.click();
+    document.getElementById("back-to-slots")?.click();
+
+    expect(
+      document
+        .getElementById("availability-section")
+        ?.classList.contains("hidden"),
+    ).toBe(false);
+    expect(document.querySelectorAll("#time-slots .slot").length).toBe(24);
+    expect(
+      document.querySelector<HTMLElement>("#time-slots .slot")?.textContent,
+    ).toBe(page2First);
+    expect(document.querySelector(".slot.selected")).toBe(slot);
+
+    // после успешного бронирования список сбрасывается на первую страницу,
+    // но «Выбрать другое время» снова открывает страницу выбранного слота
+    slot.click();
+    (document.getElementById("name") as HTMLInputElement).value = "Ivan";
+    (document.getElementById("email") as HTMLInputElement).value =
+      "ivan@example.com";
+    document
+      .getElementById("booking-form")
+      ?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.advanceTimersByTimeAsync(100);
+    document.getElementById("back-to-slots")?.click();
+
+    expect(document.querySelectorAll("#time-slots .slot").length).toBe(24);
+    expect(
+      document.querySelector<HTMLElement>("#time-slots .slot")?.textContent,
+    ).toBe(page2First);
+    expect(document.querySelector("#time-slots .slot.selected")).toBeTruthy();
     vi.unstubAllGlobals();
   });
 
