@@ -30,12 +30,9 @@ jobs:
       github.event.sender.login != 'github-actions[bot]' &&
       github.event.issue.pull_request == null &&
       github.event.issue.state == 'open' &&
-      !contains(join(fromJSON(github.event.issue.labels.*.name), ','),
-                'ready-for-agent') &&
-      !contains(join(fromJSON(github.event.issue.labels.*.name), ','),
-                'ready-for-human') &&
-      !contains(join(fromJSON(github.event.issue.labels.*.name), ','),
-                'wontfix')
+      !contains(github.event.issue.labels.*.name, 'ready-for-agent') &&
+      !contains(github.event.issue.labels.*.name, 'ready-for-human') &&
+      !contains(github.event.issue.labels.*.name, 'wontfix')
     steps:
       # Первичная идемпотентность без checkout: если прошлый запуск уже
       # оставил служебный комментарий-маркер, работу пропускаем.
