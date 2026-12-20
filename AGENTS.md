@@ -15,7 +15,7 @@
 Regenerate everything with one command:
 
 ```bash
-npm run generate          # = typespec:compile + codegen:sdk
+npm run generate          # = clean:generated + typespec:compile + codegen:sdk + prettier --write tsp-output src/sdk
 # or
 mise run generate
 ```
@@ -37,6 +37,10 @@ Never edit `src/sdk/**` or `tsp-output/**` by hand — change `tsp/main.tsp` and
 - `npm run lint` / `npm run lint:fix` — ESLint flat config (`eslint.config.js`). Run `npx eslint . --fix` directly if needed.
 - `npm run build` — typecheck + build.
 - `npm run smoke` / `mise run smoke` — build + `node scripts/smoke-test.mjs` (checks `200 OK`). `smoke:preview` skips build, needs `dist/`.
+- `npm run test` — `vitest run` (все unit-тесты); `npm run test:watch` — vitest в watch-режиме. Для только фронтовых unit работает также `vitest run src` (этап в `check:full`); серверный HTTP-тест — `vitest run server/app.test.ts`.
+- `npm run test:e2e` — Playwright E2E; сам поднимает backend (`tsx server/index.ts` на `E2E_PORT`, дефолт 3100, ждёт `/health`), но backend раздаёт собранный `dist/` — запускать только после свежего `npm run build`.
+- `npm run check` — `lint && typecheck && test` (быстрый набор без E2E и генерации; не путать с `check:full`).
+- `npm run server` / `npm run server:dev` — запуск backend (`tsx server/index.ts` / `tsx watch`), `npm run dev:all` — backend + Vite dev параллельно (`concurrently`).
 - `mise run lint` — `eslint . && prettier --check .` (same as npm lint + format check).
 - `mise run check` — all fast checks via `hk check` (`actionlint` + `eslint` + `prettier` + `tsc`). Use `mise exec -- hk check` if mise not activated.
 - `mise run check:full` — единая команда `npm run check:full` (см. ниже); **не** путать с быстрым `mise run check` (только hk: actionlint + eslint + prettier + tsc).
@@ -57,6 +61,7 @@ Never edit `src/sdk/**` or `tsp-output/**` by hand — change `tsp/main.tsp` and
 
 - `.github/workflows/hexlet-check.yml` is Hexlet auto-grade — **do not delete, rename, or edit** (header says so). Runs `hexlet/project-action@release` on every `push` (`**` branches/tags). Requires `HEXLET_ID` secret.
 - Do not pin actions in `hexlet-check.yml` to fix `zizmor` — it is intentionally unpinned.
+- `.github/workflows/opencode.yml` — ручной агент OpenCode по командам `/oc` / `/opencode` в комментариях (`issue_comment`, `pull_request_review_comment`, только OWNER/MEMBER/COLLABORATOR, не боты и не fork-PR). CLI `@opencode/cli@2.5.1`, модель `opencode/deepseek-v4.1-flash`. Скиллы `to-spec`/`to-tickets`/`implement-spec` завендорены в `.agents/skills/` и попадают на runner через checkout (глобальный `~/.agents/skills` не нужен); `to-tickets`/`implement-spec` имеют `disable-model-invocation: true` — загружаются только по явному запросу/skill ID. Секреты: `OPENCODE_API_KEY`, `AGENT_GITHUB_TOKEN` (push отдельной ветки + создание PR; в `main` напрямую не коммитить, PR не мержить); комментарии/Issues — встроенный `GITHUB_TOKEN`. Отключить: Actions → `opencode` → Disable workflow. Детали для людей — раздел «GitHub Actions агент (OpenCode)» в `README.md`.
 - `dist/` is build output (checked in); `tsp/dist/` is ignored by ESLint.
 
 ## Conventions
