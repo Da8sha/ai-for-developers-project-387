@@ -144,6 +144,21 @@ Issue/PR не отменяет текущий запуск, а встаёт в �
 агента — проверить секрет `OPENCODE_API_KEY` и лог CLI. Повторный запуск
 (Re-run) безопасен: маркер в комментариях не даст создать дубль.
 
+### Автоматическое ревью Pull Request
+
+Отдельный workflow [`.github/workflows/opencode-review.yml`](.github/workflows/opencode-review.yml)
+независимо проверяет каждый PR по критериям из [`REVIEW.md`](REVIEW.md) и
+только комментирует результат — код не правит, статус ревью не ставит,
+PR не мержит. Запускается по `pull_request` (`opened`/`synchronize`/`reopened`),
+пропускает draft-PR, fork-PR, ботов и PR с маркером `[skip-review]` в описании.
+Права минимальные: `contents: read` + `pull-requests: write`, без
+`AGENT_GITHUB_TOKEN`. Тайм-аут job — 20 минут (вызов модели — 15), новый коммит
+в PR отменяет ещё идущее ревью предыдущего состояния (`concurrency`,
+`cancel-in-progress: true`). Агент сам запускает lint/typecheck/релевантные
+тесты по diff и публикует один комментарий с маркером
+`<!-- opencode-autoreview -->`: замечания по категориям REVIEW.md с
+серьёзностью и `file:line` плюс блок выполненных проверок.
+
 ---
 
 <details>
