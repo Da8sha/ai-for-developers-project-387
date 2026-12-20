@@ -77,6 +77,8 @@ jobs:
         run: |
           for skill in to-spec to-tickets implement-spec setup-matt-pocock-skills; do
             test -f ".agents/skills/$skill/SKILL.md" || { echo "Missing skill: $skill"; exit 1; }
+            # Без description OpenCode не рекламирует скилл модели (autoinvoke).
+            grep -Eq '^description:' ".agents/skills/$skill/SKILL.md" || { echo "Skill without description (not discoverable): $skill"; exit 1; }
           done
           echo "Skills available: $(ls .agents/skills | tr '\n' ' ')"
 
@@ -131,6 +133,10 @@ jobs:
           Правила безопасности и работы:
           1. Прочитай AGENTS.md, docs/agents/issue-tracker.md и GLOSSARY.md перед работой.
           2. Скиллы доступны в .agents/skills/ (to-spec, to-tickets, implement-spec).
+             Если запрос соответствует описанию скилла или упоминает @to-spec /
+             @to-tickets / @implement-spec — ОБЯЗАТЕЛЬНО загрузи его инструментом
+             skill с точным ID (to-spec, to-tickets или implement-spec) и следуй
+             его инструкциям, а не пересказывай SKILL.md по памяти.
           3. Публикуй комментарии и работай с Issues только через GH_TOKEN/GITHUB_TOKEN
              (встроенный токен, права contents/issues/pull-requests: write).
           4. AGENT_GITHUB_TOKEN используй ИСКЛЮЧИТЕЛЬНО для `git push` отдельной
