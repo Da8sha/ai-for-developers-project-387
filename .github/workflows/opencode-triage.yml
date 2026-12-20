@@ -28,6 +28,8 @@ jobs:
     if: >-
       github.event.sender.type != 'Bot' &&
       github.event.sender.login != 'github-actions[bot]' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+               github.event.issue.author_association) &&
       github.event.issue.pull_request == null &&
       github.event.issue.state == 'open' &&
       !contains(github.event.issue.labels.*.name, 'ready-for-agent') &&
