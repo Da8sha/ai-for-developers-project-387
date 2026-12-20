@@ -2,3 +2,5 @@ dist/
 node_modules/
 tsp/dist/
 CHANGELOG.md
+# Автогенерируемый workflow Хекслета: удалять/редактировать запрещено (см. AGENTS.md)
+.github/workflows/hexlet-check.yml
