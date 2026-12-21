@@ -1,0 +1,119 @@
+name: opencode-triage
+
+# Автоматический триаж новых Issues: агент только читает обращение,
+# классифицирует его и ставит метки needs-triage / needs-info.
+# Отдельный workflow, чтобы не расширять права ручного /oc (opencode.yml):
+# здесь нет contents: write, pull-requests и AGENT_GITHUB_TOKEN.
+#
+# Пропуск уже согласованных/готовых тикетов — на уровне job if:
+# ready-for-agent, ready-for-human, wontfix. Закрытые Issue событие
+# issues:opened не создаёт в принципе.
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: opencode-triage-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: >-
+      github.event.sender.type != 'Bot' &&
+      github.event.sender.login != 'github-actions[bot]' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+               github.event.issue.author_association) &&
+      github.event.issue.pull_request == null &&
+      github.event.issue.state == 'open' &&
+      !contains(github.event.issue.labels.*.name, 'ready-for-agent') &&
+      !contains(github.event.issue.labels.*.name, 'ready-for-human') &&
+      !contains(github.event.issue.labels.*.name, 'wontfix')
+    steps:
+      # Первичная идемпотентность без checkout: если прошлый запуск уже
+      # оставил служебный комментарий-маркер, работу пропускаем.
+      - name: Skip already-triaged issue
+        id: seen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          comments="$(gh issue view "$ISSUE_NUMBER" \
+            --json comments --jq '[.comments[].body] | join("\n")')"
+          if printf '%s' "$comments" | grep -q '<!-- opencode-autotriage -->'; then
+            echo "matched=false" >> "$GITHUB_OUTPUT"
+            echo "Автотриаж уже выполнялся для этого Issue — пропуск."
+          else
+            echo "matched=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js 24
+        if: steps.seen.outputs.matched == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Checkout
+        if: steps.seen.outputs.matched == 'true'
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install OpenCode CLI 2.5.1
+        if: steps.seen.outputs.matched == 'true'
+        run: |
+          npm install --global @opencode/cli@2.5.1
+          opencode --version
+
+      - name: Run OpenCode triage
+        if: steps.seen.outputs.matched == 'true'
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENCODE_CONFIG_CONTENT: '{"permission":{"question":"deny","external_directory":"deny","read":{"**/.env*":"deny","**/.env.example":"allow"}},"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"read","resource":"**/.env*","effect":"deny"},{"action":"read","resource":"**/.env.example","effect":"allow"}],"tools":{"question":false}}'
+          OPENCODE_DISABLE_AUTOUPDATE: "true"
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          opencode run --standalone --auto --archived \
+            --model opencode/deepseek-v4.1-flash \
+            "$(cat <<'PROMPT_EOF'
+          Ты запущен в GitHub Actions для АВТОМАТИЧЕСКОГО ТРИАЖА нового Issue.
+          Репозиторий: см. env REPO, номер Issue: см. env ISSUE_NUMBER.
+
+          Задача — ТОЛЬКО первичная классификация обращения:
+          1. Прочитай AGENTS.md, docs/agents/issue-tracker.md,
+             docs/agents/triage-labels.md и сам Issue (gh issue view).
+          2. Повторно проверь метки Issue: если есть ready-for-agent,
+             ready-for-human или wontfix — ничего не делай и завершись.
+             Если уже есть комментарий с маркером <!-- opencode-autotriage -->
+             — ничего не делай и завершись (идемпотентность).
+          3. Оцени обращение и поставь ОДНУ метку: needs-triage (нужна оценка
+             мейнтейнера) или needs-info (не хватает данных от автора) —
+             gh issue edit --add-label. Метки ready-* НЕ ставь: в комментарии
+             лишь предложи, подходит ли обращение под ready-for-agent /
+             ready-for-human, решение принимает мейнтейнер вручную.
+          4. Опубликуй ОДИН комментарий-итог через gh issue comment.
+             Первая строка комментария — строго: <!-- opencode-autotriage -->
+             Далее кратко: что понял из обращения, какая метка поставлена,
+             чего не хватает (если needs-info), предложение по ready-*.
+
+          ЗАПРЕЩЕНО без отдельного согласования:
+          - изменять исходный код и любые файлы репозитория;
+          - создавать ветки и Pull Request (git push запрещён);
+          - закрывать или переоткрывать Issue;
+          - запускать реализацию (скиллы implement-spec/to-tickets не грузить);
+          - изменять уже согласованную спецификацию;
+          - печатать значения секретов в лог или комментарий.
+          Токен AGENT_GITHUB_TOKEN этому запуску не передаётся.
+          PROMPT_EOF
+          )" < /dev/null
