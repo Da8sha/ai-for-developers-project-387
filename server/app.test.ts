@@ -317,3 +317,88 @@ describe("п.1.4 конфликт: защита на стороне сервер
     expect(owned.body.total).toBe(2);
   });
 });
+
+function seedBookings(count: number): void {
+  bookings.push(
+    ...Array.from({ length: count }, (_, i) => ({
+      id: `book_${String(i).padStart(3, "0")}`,
+      eventTypeId: "evt_1",
+      ownerId: "owner_1",
+      attendee: { name: `Guest ${i}`, email: `guest${i}@example.com` },
+      startAt: new Date(Date.UTC(2027, 0, 4, 9, 0, i)).toISOString(),
+      endAt: new Date(Date.UTC(2027, 0, 4, 9, 30, i)).toISOString(),
+      timezone: "Europe/Moscow",
+      status: "confirmed" as const,
+      createdAt: "2026-12-20T00:00:00Z",
+    })),
+  );
+}
+
+describe("GET /owner/bookings: пагинация и некорректные page/pageSize", () => {
+  it("отрицательные и нулевые pageSize не сужают выдачу: используется размер страницы по умолчанию", async () => {
+    seedBookings(5);
+    const expectedIds = [
+      "book_000",
+      "book_001",
+      "book_002",
+      "book_003",
+      "book_004",
+    ];
+    for (const query of ["pageSize=-5", "pageSize=0"]) {
+      const res = await req(
+        "GET",
+        `/owner/bookings?page=1&${query}`,
+        undefined,
+        true,
+      );
+      expect(res.status, query).toBe(200);
+      expect(res.body.total, query).toBe(5);
+      expect(
+        res.body.items.map((b: { id: string }) => b.id),
+        query,
+      ).toEqual(expectedIds);
+    }
+  });
+
+  it("отрицательный, нулевой и нечисловой page трактуются как первая страница", async () => {
+    seedBookings(5);
+    for (const page of ["-1", "0", "abc"]) {
+      const res = await req(
+        "GET",
+        `/owner/bookings?page=${page}&pageSize=2`,
+        undefined,
+        true,
+      );
+      expect(res.status, page).toBe(200);
+      expect(res.body.total, page).toBe(5);
+      expect(
+        res.body.items.map((b: { id: string }) => b.id),
+        page,
+      ).toEqual(["book_000", "book_001"]);
+    }
+  });
+
+  it("нечисловой pageSize трактуется как размер по умолчанию, а pageSize сверх предела ограничивается", async () => {
+    seedBookings(105);
+
+    const nonNumeric = await req(
+      "GET",
+      "/owner/bookings?page=1&pageSize=abc",
+      undefined,
+      true,
+    );
+    expect(nonNumeric.status).toBe(200);
+    expect(nonNumeric.body.total).toBe(105);
+    expect(nonNumeric.body.items).toHaveLength(20);
+
+    const capped = await req(
+      "GET",
+      "/owner/bookings?page=1&pageSize=1000",
+      undefined,
+      true,
+    );
+    expect(capped.status).toBe(200);
+    expect(capped.body.total).toBe(105);
+    expect(capped.body.items).toHaveLength(100);
+  });
+});
