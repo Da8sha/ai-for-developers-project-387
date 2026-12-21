@@ -392,6 +392,11 @@ el.form.addEventListener("submit", async (e) => {
           selectedSlotPage = 0;
           renderSlots();
         } catch {
+          allSlots = [];
+          currentPage = 0;
+          selectedSlotPage = 0;
+          el.slotsPagination?.classList.add("hidden");
+          updatePaginationControls();
           setErrorText(el.timeSlots, "API недоступно. Попробуйте позже.");
         }
       }

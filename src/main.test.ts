@@ -1049,6 +1049,57 @@ describe("Главная страница", () => {
     vi.unstubAllGlobals();
   });
 
+  it("при 409 и ошибке перезагрузки Доступности панель навигации скрывается", async () => {
+    let availabilityCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = requestUrl(url);
+        if (u.includes("/public/bookings")) {
+          return jsonResponse(
+            { code: "Conflict", message: "Slot already booked" },
+            409,
+          );
+        }
+        if (u.includes("/availability")) {
+          availabilityCalls += 1;
+          return availabilityCalls === 1
+            ? slotsResponse(60)
+            : jsonResponse({ code: "Error", message: "boom" }, 500);
+        }
+        return eventTypesResponse();
+      }),
+    );
+    await mountMain();
+
+    document.querySelector<HTMLElement>(".event-card")?.click();
+    await vi.advanceTimersByTimeAsync(100);
+    document.getElementById("slots-next")?.click();
+    renderedSlots()[0]?.click();
+    (document.getElementById("name") as HTMLInputElement).value = "Ivan";
+    (document.getElementById("email") as HTMLInputElement).value =
+      "ivan@example.com";
+    document
+      .getElementById("booking-form")
+      ?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(availabilityCalls).toBe(2);
+    expect(renderedSlots().length).toBe(0);
+    expect(document.getElementById("time-slots")?.textContent).toContain(
+      "API недоступно",
+    );
+    expect(
+      document.getElementById("slots-pagination")?.classList.contains("hidden"),
+    ).toBe(true);
+    const { first, prev, next, last } = paginationButtons();
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
+    expect(last.disabled).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
   it("безопасный вывод: HTML в title события отображается текстом, не разметкой", async () => {
     const json = (b: unknown, s = 200) =>
       new Response(JSON.stringify(b), {
