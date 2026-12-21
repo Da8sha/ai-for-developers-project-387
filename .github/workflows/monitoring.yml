@@ -1,0 +1,52 @@
+name: monitoring
+
+# Periodic check of the built application: build + smoke (vite preview -> 200 OK).
+# Runs daily at 06:00 UTC and on demand via workflow_dispatch.
+# On failure the job fails and an issue marked <!-- monitoring-alert --> is
+# created or commented on (deduplicated), so repeated failures do not spam.
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: monitoring
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/smoke-test.mjs
+      - name: Create or comment alert issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          marker="<!-- monitoring-alert -->"
+          body=$(printf '%s\n\nSmoke check failed.\nRun: %s\nRef: %s\nSHA: %s\n' "$marker" "$RUN_URL" "$GITHUB_REF" "$GITHUB_SHA")
+          existing="$(gh issue list --state open --limit 100 --json number,body --jq "[.[] | select(.body | contains(\"$marker\"))] | first | .number // empty")"
+          if [ -n "$existing" ]; then
+            echo "Commenting on existing monitoring issue #$existing"
+            gh issue comment "$existing" --body "$body"
+          else
+            echo "Creating monitoring issue"
+            gh issue create --title "Monitoring: smoke check failed" --body "$body" --label monitoring || gh issue create --title "Monitoring: smoke check failed" --body "$body"
+          fi
