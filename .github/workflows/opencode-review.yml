@@ -52,7 +52,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           found="$(gh pr view "$PR_NUMBER" --json comments \
-            --jq --arg sha "$HEAD_SHA" '[.comments[].body | select(contains("<!-- opencode-autoreview -->") and contains("<!-- head-sha: " + $sha + " -->"))] | length')"
+            --jq '[.comments[].body | select(contains("<!-- opencode-autoreview -->") and contains("<!-- head-sha: " + env.HEAD_SHA + " -->"))] | length')"
           if [ "$found" != "0" ]; then
             echo "matched=false" >> "$GITHUB_OUTPUT"
             echo "Ревью для этого коммита уже опубликовано — пропуск."
