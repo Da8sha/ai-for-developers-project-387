@@ -1,9 +1,11 @@
 name: monitoring
 
-# Periodic check of the built application: build + smoke (vite preview -> 200 OK).
+# Periodic check: local build + smoke (vite preview -> 200 OK) and external
+# availability of the deployed app at APP_URL (/, /health -> 2xx).
 # Runs daily at 06:00 UTC and on demand via workflow_dispatch.
-# On failure the job fails and an issue marked <!-- monitoring-alert --> is
-# created or commented on (deduplicated), so repeated failures do not spam.
+# Full report is uploaded as a 14-day artifact; on failure a deduplicated
+# issue (stable fingerprint marker, label "monitoring") is created/commented
+# and the job fails. Existing issues are never closed; no PRs are created.
 
 on:
   schedule:
@@ -33,20 +35,76 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node scripts/smoke-test.mjs
+      - name: Check deployed application (APP_URL)
+        id: external
+        continue-on-error: true
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+        run: node scripts/monitoring-check.mjs
+      - name: Upload monitoring report artifact
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: monitoring-${{ github.run_id }}
+          path: monitoring-output/
+          retention-days: 14
+          if-no-files-found: warn
       - name: Create or comment alert issue on failure
-        if: failure()
+        if: always() && (failure() || steps.external.outputs.status == 'failure')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EXT_STATUS: ${{ steps.external.outputs.status }}
+          EXT_CODE: ${{ steps.external.outputs.problem_code }}
+          EXT_ERROR: ${{ steps.external.outputs.problem_error }}
+          EXT_HTTP: ${{ steps.external.outputs.http_status }}
+          EXT_FP: ${{ steps.external.outputs.fingerprint }}
+          APP_URL: ${{ secrets.APP_URL }}
         run: |
-          marker="<!-- monitoring-alert -->"
-          body=$(printf '%s\n\nSmoke check failed.\nRun: %s\nRef: %s\nSHA: %s\n' "$marker" "$RUN_URL" "$GITHUB_REF" "$GITHUB_SHA")
+          if [ -n "$EXT_FP" ]; then
+            fp="$EXT_FP"; code="$EXT_CODE"; err="$EXT_ERROR"; http="$EXT_HTTP"
+          else
+            fp="localsmokefailed"; code="local_smoke_failed"; err="Local build/smoke check failed (see run log)"; http="n/a"
+          fi
+          marker="<!-- monitoring-fingerprint:$fp -->"
+          {
+            echo "$marker"
+            echo "<!-- monitoring-alert -->"
+            echo
+            echo "## Monitoring problem: $code"
+            echo
+            echo "- Application: $APP_URL"
+            echo "- Result: failure"
+            echo "- HTTP status / error: $http / $err"
+            echo "- Detected at (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "- Fingerprint: $fp"
+            echo "- Run: $RUN_URL"
+            echo "- Ref: $GITHUB_REF ($GITHUB_SHA)"
+            echo
+            echo "## Reproduction"
+            echo
+            echo '```bash'
+            echo "curl -i \"\$APP_URL/\""
+            echo "curl -i \"\$APP_URL/health\""
+            echo '```'
+            if [ -f monitoring-output/report.md ]; then
+              echo
+              echo "## Report excerpt"
+              echo
+              cat monitoring-output/report.md
+            fi
+          } > issue-body.md
           existing="$(gh issue list --state open --limit 100 --json number,body --jq "[.[] | select(.body | contains(\"$marker\"))] | first | .number // empty")"
           if [ -n "$existing" ]; then
-            echo "Commenting on existing monitoring issue #$existing"
-            gh issue comment "$existing" --body "$body"
+            echo "Fingerprint $fp already registered in issue #$existing; commenting instead of creating a duplicate"
+            gh issue comment "$existing" --body-file issue-body.md
           else
-            echo "Creating monitoring issue"
-            gh issue create --title "Monitoring: smoke check failed" --body "$body" --label monitoring || gh issue create --title "Monitoring: smoke check failed" --body "$body"
+            echo "New problem fingerprint $fp; creating issue"
+            gh issue create --title "Monitoring: $code" --label monitoring --body-file issue-body.md
           fi
+      - name: Fail job if a check failed
+        if: always() && (failure() || steps.external.outputs.status == 'failure')
+        run: |
+          echo "Monitoring check failed (external status: ${{ steps.external.outputs.status || 'not-run' }})"
+          exit 1
