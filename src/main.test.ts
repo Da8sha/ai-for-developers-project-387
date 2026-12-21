@@ -29,7 +29,7 @@ function setupDom(): void {
         </div>
       </section>
       <section id="event-types-section"><div id="event-types"></div></section>
-      <section id="availability-section" class="hidden"><p id="availability-meta"></p><div id="slots-pagination" class="slots-pagination"><div class="slots-nav-side"><button type="button" class="slots-arrow" id="slots-first" disabled>«</button><button type="button" class="slots-arrow" id="slots-prev" disabled>‹</button></div><div id="time-slots" class="slots"></div><div class="slots-nav-side"><button type="button" class="slots-arrow" id="slots-next" disabled>›</button><button type="button" class="slots-arrow" id="slots-last" disabled>»</button></div></div></section>
+      <section id="availability-section" class="hidden"><p id="availability-meta"></p><div id="slots-pagination" class="slots-pagination"><div class="slots-nav-side"><button type="button" class="slots-arrow" id="slots-first" aria-label="К первой странице" title="К первой странице" disabled>«</button><button type="button" class="slots-arrow" id="slots-prev" aria-label="Предыдущая страница" title="Предыдущая страница" disabled>‹</button></div><div id="time-slots" class="slots"></div><div class="slots-nav-side"><button type="button" class="slots-arrow" id="slots-next" aria-label="Следующая страница" title="Следующая страница" disabled>›</button><button type="button" class="slots-arrow" id="slots-last" aria-label="К последней странице" title="К последней странице" disabled>»</button></div></div></section>
       <section id="booking-section" class="hidden">
         <button type="button" id="back-to-slots">← Выбрать другое время</button>
         <form id="booking-form"><input id="name"/><input id="email"/><input id="startAt"/><select id="timezone"><option value="Europe/Moscow">Europe/Moscow</option><option value="UTC">UTC</option></select><p id="form-error" class="hidden"></p></form>
@@ -473,147 +473,333 @@ describe("Главная страница", () => {
     vi.unstubAllGlobals();
   });
 
-  function slotsResponse(count: number): Response {
-    const base = Date.UTC(2026, 11, 21, 6, 0, 0);
-    const slots = Array.from({ length: count }, (_, i) => ({
-      startAt: new Date(base + i * 30 * 60 * 1000).toISOString(),
-      endAt: new Date(base + (i + 1) * 30 * 60 * 1000).toISOString(),
-    }));
-    return new Response(JSON.stringify(slots), {
-      status: 200,
+  function requestUrl(url: unknown): string {
+    return typeof url === "string"
+      ? url
+      : String((url as { url?: string })?.url ?? url);
+  }
+
+  function jsonResponse(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status,
       headers: { "Content-Type": "application/json" },
     });
   }
 
-  function eventTypesResponse(): Response {
-    return new Response(
-      JSON.stringify([
-        {
-          id: "evt_1",
-          ownerId: "owner_1",
-          title: "30 мин",
-          slug: "30min-call",
-          durationMinutes: 30,
-          status: "active",
-          createdAt: "2026-01-10T10:00:00Z",
-          updatedAt: "2026-01-10T10:00:00Z",
-        },
-      ]),
-      {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      },
+  function slotsResponse(
+    count: number,
+    base = Date.UTC(2026, 11, 21, 6, 0, 0),
+  ): Response {
+    const slots = Array.from({ length: count }, (_, i) => ({
+      startAt: new Date(base + i * 30 * 60 * 1000).toISOString(),
+      endAt: new Date(base + (i + 1) * 30 * 60 * 1000).toISOString(),
+    }));
+    return jsonResponse(slots);
+  }
+
+  function eventTypesResponse(
+    types: Array<{ id: string; title: string; slug: string }> = [
+      { id: "evt_1", title: "30 мин", slug: "30min-call" },
+    ],
+  ): Response {
+    return jsonResponse(
+      types.map((t) => ({
+        ownerId: "owner_1",
+        durationMinutes: 30,
+        status: "active",
+        createdAt: "2026-01-10T10:00:00Z",
+        updatedAt: "2026-01-10T10:00:00Z",
+        ...t,
+      })),
     );
   }
 
-  it("пагинация слотов: по 24 на страницу, стрелки и двойные стрелки с границами", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: unknown) => {
-        const u =
-          typeof url === "string"
-            ? url
-            : String((url as { url?: string })?.url ?? url);
-        if (u.includes("/availability")) return slotsResponse(60);
-        return eventTypesResponse();
-      }),
+  function bookingResponse(): Response {
+    return jsonResponse(
+      {
+        id: "booking_1",
+        eventTypeId: "evt_1",
+        ownerId: "owner_1",
+        attendee: { name: "Ivan", email: "ivan@example.com" },
+        startAt: "2026-12-22T03:00:00.000Z",
+        endAt: "2026-12-22T03:30:00.000Z",
+        timezone: "Europe/Moscow",
+        status: "confirmed",
+        createdAt: "2026-12-20T00:00:00Z",
+      },
+      201,
     );
+  }
+
+  async function mountMain(): Promise<void> {
     vi.resetModules();
     setupDom();
     Element.prototype.scrollIntoView = vi.fn();
     await import("./main");
     await vi.advanceTimersByTimeAsync(100);
+  }
+
+  function paginationButtons() {
+    return {
+      first: document.getElementById("slots-first") as HTMLButtonElement,
+      prev: document.getElementById("slots-prev") as HTMLButtonElement,
+      next: document.getElementById("slots-next") as HTMLButtonElement,
+      last: document.getElementById("slots-last") as HTMLButtonElement,
+    };
+  }
+
+  function renderedSlots(): NodeListOf<HTMLElement> {
+    return document.querySelectorAll<HTMLElement>("#time-slots .slot");
+  }
+
+  it("пагинация 60 слотов: страницы 24/24/12, стрелки, границы и повторные нажатия", async () => {
+    const fetchMock = vi.fn(async (url: unknown) => {
+      const u = requestUrl(url);
+      if (u.includes("/availability")) return slotsResponse(60);
+      return eventTypesResponse();
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await mountMain();
 
     document.querySelector<HTMLElement>(".event-card")?.click();
     await vi.advanceTimersByTimeAsync(100);
 
-    const first = document.getElementById("slots-first") as HTMLButtonElement;
-    const prev = document.getElementById("slots-prev") as HTMLButtonElement;
-    const next = document.getElementById("slots-next") as HTMLButtonElement;
-    const last = document.getElementById("slots-last") as HTMLButtonElement;
-    const slots = () => document.querySelectorAll("#time-slots .slot");
+    const { first, prev, next, last } = paginationButtons();
+    const availabilityCalls = () =>
+      fetchMock.mock.calls.filter(([url]) =>
+        requestUrl(url).includes("/availability"),
+      ).length;
 
-    expect(slots().length).toBe(24);
+    expect(first.tagName).toBe("BUTTON");
+    expect(first.getAttribute("aria-label")).toBe("К первой странице");
+    expect(first.title).toBe("К первой странице");
+    expect(prev.getAttribute("aria-label")).toBe("Предыдущая страница");
+    expect(prev.title).toBe("Предыдущая страница");
+    expect(next.getAttribute("aria-label")).toBe("Следующая страница");
+    expect(next.title).toBe("Следующая страница");
+    expect(last.getAttribute("aria-label")).toBe("К последней странице");
+    expect(last.title).toBe("К последней странице");
+    expect(
+      [...document.querySelectorAll(".slots-nav-side")].map((side) =>
+        side.textContent?.replace(/\s/g, ""),
+      ),
+    ).toEqual(["«‹", "›»"]);
+
+    expect(renderedSlots().length).toBe(24);
     expect(first.disabled).toBe(true);
     expect(prev.disabled).toBe(true);
     expect(next.disabled).toBe(false);
     expect(last.disabled).toBe(false);
-    const page1First = slots()[0]?.textContent;
+    const page1First = renderedSlots()[0]?.textContent;
 
     next.click();
-    expect(slots().length).toBe(24);
+    const page2First = renderedSlots()[0]?.textContent;
+    expect(renderedSlots().length).toBe(24);
     expect(first.disabled).toBe(false);
     expect(prev.disabled).toBe(false);
     expect(next.disabled).toBe(false);
     expect(last.disabled).toBe(false);
-    expect(slots()[0]?.textContent).not.toBe(page1First);
+    expect(page2First).not.toBe(page1First);
 
     last.click();
-    expect(slots().length).toBe(12);
+    const page3First = renderedSlots()[0]?.textContent;
+    expect(renderedSlots().length).toBe(12);
+    expect(first.disabled).toBe(false);
+    expect(prev.disabled).toBe(false);
+    expect(next.disabled).toBe(true);
+    expect(last.disabled).toBe(true);
+
+    // повторные нажатия на границе не меняют страницу и не дают пустого списка
+    next.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    last.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(renderedSlots().length).toBe(12);
+    expect(renderedSlots()[0]?.textContent).toBe(page3First);
+
+    prev.click();
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(page2First);
+    expect(next.disabled).toBe(false);
+    expect(last.disabled).toBe(false);
+
+    first.click();
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(page1First);
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+
+    prev.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    first.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(page1First);
+
+    last.click();
+    expect(renderedSlots().length).toBe(12);
+    first.click();
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(page1First);
+
+    expect(
+      document.getElementById("slots-pagination")?.classList,
+    ).not.toContain("hidden");
+    expect(availabilityCalls()).toBe(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("пагинация ровно 24 слота: одна страница, все стрелки недоступны", async () => {
+    const fetchMock = vi.fn(async (url: unknown) => {
+      const u = requestUrl(url);
+      if (u.includes("/availability")) return slotsResponse(24);
+      return eventTypesResponse();
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await mountMain();
+
+    document.querySelector<HTMLElement>(".event-card")?.click();
+    await vi.advanceTimersByTimeAsync(100);
+
+    const { first, prev, next, last } = paginationButtons();
+    expect(renderedSlots().length).toBe(24);
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
+    expect(last.disabled).toBe(true);
+    expect(
+      document.getElementById("slots-pagination")?.classList,
+    ).not.toContain("hidden");
+
+    const firstText = renderedSlots()[0]?.textContent;
+    next.click();
+    last.click();
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(firstText);
+    expect(
+      fetchMock.mock.calls.filter(([url]) =>
+        requestUrl(url).includes("/availability"),
+      ).length,
+    ).toBe(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("пагинация ровно 48 слотов: две страницы по 24", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = requestUrl(url);
+        if (u.includes("/availability")) return slotsResponse(48);
+        return eventTypesResponse();
+      }),
+    );
+    await mountMain();
+
+    document.querySelector<HTMLElement>(".event-card")?.click();
+    await vi.advanceTimersByTimeAsync(100);
+
+    const { first, prev, next, last } = paginationButtons();
+    const page1First = renderedSlots()[0]?.textContent;
+    expect(renderedSlots().length).toBe(24);
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
+    expect(last.disabled).toBe(false);
+
+    next.click();
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).not.toBe(page1First);
     expect(first.disabled).toBe(false);
     expect(prev.disabled).toBe(false);
     expect(next.disabled).toBe(true);
     expect(last.disabled).toBe(true);
 
     prev.click();
-    expect(slots().length).toBe(24);
-    expect(next.disabled).toBe(false);
-    expect(last.disabled).toBe(false);
-
-    first.click();
-    expect(slots().length).toBe(24);
-    expect(slots()[0]?.textContent).toBe(page1First);
-    expect(first.disabled).toBe(true);
-    expect(prev.disabled).toBe(true);
-
-    expect(
-      document.getElementById("slots-pagination")?.classList,
-    ).not.toContain("hidden");
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(page1First);
     vi.unstubAllGlobals();
   });
 
-  it("«Выбрать другое время» возвращает на страницу выбранного слота", async () => {
+  it("пустая Доступность: сообщение и скрытая панель навигации", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: unknown) => {
-        const u =
-          typeof url === "string"
-            ? url
-            : String((url as { url?: string })?.url ?? url);
-        if (u.includes("/public/bookings")) {
-          return new Response(
-            JSON.stringify({
-              id: "booking_1",
-              eventTypeId: "evt_1",
-              ownerId: "owner_1",
-              attendee: { name: "Ivan", email: "ivan@example.com" },
-              startAt: "2026-12-22T03:00:00.000Z",
-              endAt: "2026-12-22T03:30:00.000Z",
-              timezone: "Europe/Moscow",
-              status: "confirmed",
-              createdAt: "2026-12-20T00:00:00Z",
-            }),
-            { status: 201, headers: { "Content-Type": "application/json" } },
-          );
-        }
-        if (u.includes("/availability")) return slotsResponse(60);
+        const u = requestUrl(url);
+        if (u.includes("/availability")) return slotsResponse(0);
         return eventTypesResponse();
       }),
     );
-    vi.resetModules();
-    setupDom();
-    Element.prototype.scrollIntoView = vi.fn();
-    await import("./main");
-    await vi.advanceTimersByTimeAsync(100);
+    await mountMain();
 
     document.querySelector<HTMLElement>(".event-card")?.click();
     await vi.advanceTimersByTimeAsync(100);
+
+    const { first, prev, next, last } = paginationButtons();
+    expect(renderedSlots().length).toBe(0);
+    expect(document.getElementById("time-slots")?.textContent).toContain(
+      "Нет доступных слотов",
+    );
+    expect(
+      document.getElementById("slots-pagination")?.classList.contains("hidden"),
+    ).toBe(true);
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
+    expect(last.disabled).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("ошибка загрузки Доступности скрывает панель навигации", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = requestUrl(url);
+        if (u.includes("/availability"))
+          return jsonResponse({ code: "Error", message: "boom" }, 500);
+        return eventTypesResponse();
+      }),
+    );
+    await mountMain();
+
+    document.querySelector<HTMLElement>(".event-card")?.click();
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(document.getElementById("time-slots")?.textContent).toContain(
+      "boom",
+    );
+    expect(
+      document.getElementById("slots-pagination")?.classList.contains("hidden"),
+    ).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("«Выбрать другое время» возвращает на страницу выбранного слота и сохраняет ввод", async () => {
+    let availabilityCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = requestUrl(url);
+        if (u.includes("/public/bookings")) return bookingResponse();
+        if (u.includes("/availability")) {
+          availabilityCalls += 1;
+          return slotsResponse(60);
+        }
+        return eventTypesResponse();
+      }),
+    );
+    await mountMain();
+
+    document.querySelector<HTMLElement>(".event-card")?.click();
+    await vi.advanceTimersByTimeAsync(100);
+    const page1First = renderedSlots()[0]?.textContent;
     document.getElementById("slots-next")?.click();
 
-    const page2First =
-      document.querySelector<HTMLElement>("#time-slots .slot")?.textContent;
-    const slot = document.querySelectorAll<HTMLElement>("#time-slots .slot")[5];
+    const page2First = renderedSlots()[0]?.textContent;
+    const slot = renderedSlots()[5];
+    const selectedSlotText = slot?.textContent;
     slot.click();
+    (document.getElementById("name") as HTMLInputElement).value = "Ivan";
+    (document.getElementById("email") as HTMLInputElement).value =
+      "ivan@example.com";
+    const startAtBeforeBack = (
+      document.getElementById("startAt") as HTMLInputElement
+    ).value;
     document.getElementById("back-to-slots")?.click();
 
     expect(
@@ -621,15 +807,225 @@ describe("Главная страница", () => {
         .getElementById("availability-section")
         ?.classList.contains("hidden"),
     ).toBe(false);
-    expect(document.querySelectorAll("#time-slots .slot").length).toBe(24);
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(page2First);
     expect(
-      document.querySelector<HTMLElement>("#time-slots .slot")?.textContent,
-    ).toBe(page2First);
-    expect(document.querySelector(".slot.selected")).toBe(slot);
+      document.querySelector<HTMLElement>(".slot.selected")?.textContent,
+    ).toBe(selectedSlotText);
+    expect((document.getElementById("name") as HTMLInputElement).value).toBe(
+      "Ivan",
+    );
+    expect((document.getElementById("email") as HTMLInputElement).value).toBe(
+      "ivan@example.com",
+    );
+    expect((document.getElementById("startAt") as HTMLInputElement).value).toBe(
+      startAtBeforeBack,
+    );
 
     // после успешного бронирования список сбрасывается на первую страницу,
     // но «Выбрать другое время» снова открывает страницу выбранного слота
-    slot.click();
+    document.querySelector<HTMLElement>(".slot.selected")?.click();
+    document
+      .getElementById("booking-form")
+      ?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(availabilityCalls).toBe(2);
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(page1First);
+    const { first, prev } = paginationButtons();
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+
+    document.getElementById("back-to-slots")?.click();
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(page2First);
+    expect(
+      document.querySelector<HTMLElement>(".slot.selected")?.textContent,
+    ).toBe(selectedSlotText);
+    expect((document.getElementById("name") as HTMLInputElement).value).toBe(
+      "Ivan",
+    );
+    expect((document.getElementById("email") as HTMLInputElement).value).toBe(
+      "ivan@example.com",
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("если выбранный слот исчез после перезагрузки, возврат использует сохранённую страницу в пределах диапазона", async () => {
+    let availabilityCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = requestUrl(url);
+        if (u.includes("/public/bookings")) return bookingResponse();
+        if (u.includes("/availability")) {
+          availabilityCalls += 1;
+          return availabilityCalls === 1
+            ? slotsResponse(60)
+            : slotsResponse(36, Date.UTC(2027, 0, 4, 6, 0, 0));
+        }
+        return eventTypesResponse();
+      }),
+    );
+    await mountMain();
+
+    document.querySelector<HTMLElement>(".event-card")?.click();
+    await vi.advanceTimersByTimeAsync(100);
+    const page1First = renderedSlots()[0]?.textContent;
+    document.getElementById("slots-last")?.click();
+    expect(renderedSlots().length).toBe(12);
+    renderedSlots()[0]?.click();
+    (document.getElementById("name") as HTMLInputElement).value = "Ivan";
+    (document.getElementById("email") as HTMLInputElement).value =
+      "ivan@example.com";
+    const startAtValue = (
+      document.getElementById("startAt") as HTMLInputElement
+    ).value;
+
+    document
+      .getElementById("booking-form")
+      ?.dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(availabilityCalls).toBe(2);
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toContain("04 янв.");
+    expect(renderedSlots()[0]?.textContent).not.toBe(page1First);
+
+    document.getElementById("back-to-slots")?.click();
+    const { first, prev, next, last } = paginationButtons();
+    expect(renderedSlots().length).toBe(12);
+    expect(first.disabled).toBe(false);
+    expect(prev.disabled).toBe(false);
+    expect(next.disabled).toBe(true);
+    expect(last.disabled).toBe(true);
+    expect(document.querySelector(".slot.selected")).toBeNull();
+    expect((document.getElementById("name") as HTMLInputElement).value).toBe(
+      "Ivan",
+    );
+    expect((document.getElementById("email") as HTMLInputElement).value).toBe(
+      "ivan@example.com",
+    );
+    expect((document.getElementById("startAt") as HTMLInputElement).value).toBe(
+      startAtValue,
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("при выборе другого типа встречи Доступность открывается на первой странице", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = requestUrl(url);
+        if (u.includes("/availability")) {
+          return u.includes("/event-types/second/")
+            ? slotsResponse(60, Date.UTC(2027, 0, 4, 6, 0, 0))
+            : slotsResponse(60);
+        }
+        return eventTypesResponse([
+          { id: "evt_1", title: "Первый", slug: "first" },
+          { id: "evt_2", title: "Второй", slug: "second" },
+        ]);
+      }),
+    );
+    await mountMain();
+
+    const cards = document.querySelectorAll<HTMLElement>(".event-card");
+    cards[0]?.click();
+    await vi.advanceTimersByTimeAsync(100);
+    document.getElementById("slots-next")?.click();
+    expect(renderedSlots().length).toBe(24);
+    const firstTypePage2 = renderedSlots()[0]?.textContent;
+
+    cards[1]?.click();
+    await vi.advanceTimersByTimeAsync(100);
+    const { first, prev, next, last } = paginationButtons();
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).not.toBe(firstTypePage2);
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
+    expect(last.disabled).toBe(false);
+    expect(cards[1]?.classList.contains("selected")).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("при смене часового пояса список перезапрашивается с первой страницы в новом поясе", async () => {
+    const availabilityUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = requestUrl(url);
+        if (u.includes("/availability")) {
+          availabilityUrls.push(u);
+          return slotsResponse(60);
+        }
+        return eventTypesResponse();
+      }),
+    );
+    await mountMain();
+    const timezone = document.getElementById("timezone") as HTMLSelectElement;
+    timezone.value = "Europe/Moscow";
+    document.querySelector<HTMLElement>(".event-card")?.click();
+    await vi.advanceTimersByTimeAsync(100);
+    const moscowPage1First = renderedSlots()[0]?.textContent;
+    document.getElementById("slots-next")?.click();
+    const moscowPage2First = renderedSlots()[0]?.textContent;
+
+    timezone.value = "UTC";
+    timezone.dispatchEvent(new Event("change"));
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(availabilityUrls.length).toBe(2);
+    expect(decodeURIComponent(availabilityUrls[0] ?? "")).toContain(
+      "timezone=Europe/Moscow",
+    );
+    expect(decodeURIComponent(availabilityUrls[1] ?? "")).toContain(
+      "timezone=UTC",
+    );
+    const { first, prev, next, last } = paginationButtons();
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).not.toBe(moscowPage1First);
+    expect(renderedSlots()[0]?.textContent).toContain("06:00 — 06:30");
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
+    expect(last.disabled).toBe(false);
+
+    next.click();
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).not.toBe(moscowPage2First);
+    expect(renderedSlots()[0]?.textContent).toContain("18:00 — 18:30");
+    vi.unstubAllGlobals();
+  });
+
+  it("при 409 Доступность перезагружается и открывается первая страница", async () => {
+    let availabilityCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = requestUrl(url);
+        if (u.includes("/public/bookings")) {
+          return jsonResponse(
+            { code: "Conflict", message: "Slot already booked" },
+            409,
+          );
+        }
+        if (u.includes("/availability")) {
+          availabilityCalls += 1;
+          return slotsResponse(60);
+        }
+        return eventTypesResponse();
+      }),
+    );
+    await mountMain();
+
+    document.querySelector<HTMLElement>(".event-card")?.click();
+    await vi.advanceTimersByTimeAsync(100);
+    const page1First = renderedSlots()[0]?.textContent;
+    document.getElementById("slots-next")?.click();
+    renderedSlots()[0]?.click();
     (document.getElementById("name") as HTMLInputElement).value = "Ivan";
     (document.getElementById("email") as HTMLInputElement).value =
       "ivan@example.com";
@@ -637,13 +1033,19 @@ describe("Главная страница", () => {
       .getElementById("booking-form")
       ?.dispatchEvent(new Event("submit", { cancelable: true }));
     await vi.advanceTimersByTimeAsync(100);
-    document.getElementById("back-to-slots")?.click();
 
-    expect(document.querySelectorAll("#time-slots .slot").length).toBe(24);
+    expect(availabilityCalls).toBe(2);
     expect(
-      document.querySelector<HTMLElement>("#time-slots .slot")?.textContent,
-    ).toBe(page2First);
-    expect(document.querySelector("#time-slots .slot.selected")).toBeTruthy();
+      document.getElementById("conflict-banner")?.classList.contains("hidden"),
+    ).toBe(false);
+    const { first, prev, next, last } = paginationButtons();
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(page1First);
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
+    expect(last.disabled).toBe(false);
+    expect(document.querySelector(".slot.selected")).toBeNull();
     vi.unstubAllGlobals();
   });
 

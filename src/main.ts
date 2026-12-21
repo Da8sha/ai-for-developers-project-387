@@ -191,6 +191,11 @@ async function selectEventType(
     selectedSlotPage = 0;
     renderSlots();
   } catch (e) {
+    allSlots = [];
+    currentPage = 0;
+    selectedSlotPage = 0;
+    el.slotsPagination?.classList.add("hidden");
+    updatePaginationControls();
     setErrorText(el.timeSlots, (e as Error).message);
   }
 }
