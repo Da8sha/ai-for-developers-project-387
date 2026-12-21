@@ -6,8 +6,8 @@ name: opencode-review
 # который реализовал изменения, и доверяет только diff.
 #
 # Ревью-агент ТОЛЬКО комментирует: у него нет AGENT_GITHUB_TOKEN,
-# contents: write выдан только на чтение через checkout с
-# persist-credentials: false, править код и мержить запрещено промптом.
+# checkout с persist-credentials: false, инструмент edit запрещён политикой
+# OpenCode (deny), править код и мержить запрещено также промптом.
 
 on:
   pull_request:
@@ -35,12 +35,34 @@ jobs:
       github.event.pull_request.draft == false &&
       !contains(github.event.pull_request.body || '', '[skip-review]')
     steps:
+      # Идемпотентность для того же коммита: если ревью этого HEAD уже
+      # опубликовано (комментарий с маркером и head-sha), повторный запуск
+      # (Re-run, повторный synchronize без новых коммитов) пропускаем.
+      - name: Skip already-reviewed HEAD
+        id: seen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          found="$(gh pr view "$PR_NUMBER" --json comments \
+            --jq --arg sha "$HEAD_SHA" '[.comments[].body | select(contains("<!-- opencode-autoreview -->") and contains("<!-- head-sha: " + $sha + " -->"))] | length')"
+          if [ "$found" != "0" ]; then
+            echo "matched=false" >> "$GITHUB_OUTPUT"
+            echo "Ревью для этого коммита уже опубликовано — пропуск."
+          else
+            echo "matched=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Node.js 24
+        if: steps.seen.outputs.matched == 'true'
         uses: actions/setup-node@v5
         with:
           node-version: 24
 
       - name: Checkout PR head
+        if: steps.seen.outputs.matched == 'true'
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -48,17 +70,19 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Install OpenCode CLI 2.5.1
+        if: steps.seen.outputs.matched == 'true'
         run: |
           npm install --global @opencode/cli@2.5.1
           opencode --version
 
       - name: Run OpenCode review
+        if: steps.seen.outputs.matched == 'true'
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          OPENCODE_CONFIG_CONTENT: '{"permission":{"question":"deny","external_directory":"deny","read":{"**/.env*":"deny","**/.env.example":"allow"}},"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"read","resource":"**/.env*","effect":"deny"},{"action":"read","resource":"**/.env.example","effect":"allow"}],"tools":{"question":false}}'
+          OPENCODE_CONFIG_CONTENT: '{"permission":{"question":"deny","edit":"deny","external_directory":"deny","read":{"**/.env*":"deny","**/.env.example":"allow"}},"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"read","resource":"**/.env*","effect":"deny"},{"action":"read","resource":"**/.env.example","effect":"allow"}],"tools":{"question":false}}'
           OPENCODE_DISABLE_AUTOUPDATE: "true"
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -87,6 +111,7 @@ jobs:
              Зафиксируй, какие команды запускал и их результат.
           5. Опубликуй ОДИН комментарий-итог через gh pr comment.
              Первая строка — строго: <!-- opencode-autoreview -->
+             Вторая строка — строго: <!-- head-sha: $HEAD_SHA --> (значение из env).
              Формат: сводка (вердикт), затем замечания построчно:
              категория + серьёзность (blocker/major/minor/nit) + file:line +
              что не так и как исправить. Заверши блоком выполненных проверок.
