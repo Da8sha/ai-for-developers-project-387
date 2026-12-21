@@ -951,6 +951,73 @@ describe("Главная страница", () => {
     vi.unstubAllGlobals();
   });
 
+  it("во время загрузки нового типа встречи старые слоты не показываются, пагинация скрыта и отключена", async () => {
+    let resolveSecond: ((response: Response) => void) | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => {
+        const u = requestUrl(url);
+        if (u.includes("/availability")) {
+          if (u.includes("/event-types/second/")) {
+            return new Promise<Response>((resolve) => {
+              resolveSecond = resolve;
+            });
+          }
+          return slotsResponse(60);
+        }
+        return eventTypesResponse([
+          { id: "evt_1", title: "Первый", slug: "first" },
+          { id: "evt_2", title: "Второй", slug: "second" },
+        ]);
+      }),
+    );
+    await mountMain();
+
+    const cards = document.querySelectorAll<HTMLElement>(".event-card");
+    cards[0]?.click();
+    await vi.advanceTimersByTimeAsync(100);
+    document.getElementById("slots-next")?.click();
+    const firstTypePage2 = renderedSlots()[0]?.textContent;
+    expect(renderedSlots().length).toBe(24);
+
+    cards[1]?.click();
+    expect(renderedSlots().length).toBe(0);
+    expect(document.getElementById("time-slots")?.textContent).toContain(
+      "Загрузка слотов",
+    );
+    expect(
+      document.getElementById("slots-pagination")?.classList.contains("hidden"),
+    ).toBe(true);
+    const { first, prev, next, last } = paginationButtons();
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(true);
+    expect(last.disabled).toBe(true);
+
+    // даже принудительный клик по стрелке не возвращает слоты старого типа
+    next.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(renderedSlots().length).toBe(0);
+    expect(document.getElementById("time-slots")?.textContent).toContain(
+      "Загрузка слотов",
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolveSecond).toBeTypeOf("function");
+    resolveSecond?.(slotsResponse(60, Date.UTC(2027, 0, 4, 6, 0, 0)));
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).not.toBe(firstTypePage2);
+    expect(
+      document.getElementById("slots-pagination")?.classList.contains("hidden"),
+    ).toBe(false);
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
+    expect(last.disabled).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it("при смене часового пояса список перезапрашивается с первой страницы в новом поясе", async () => {
     const availabilityUrls: string[] = [];
     vi.stubGlobal(

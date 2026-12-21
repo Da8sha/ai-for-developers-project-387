@@ -178,6 +178,11 @@ async function selectEventType(
   el.bookingSection.classList.add("hidden");
   el.bookingResult.classList.add("hidden");
   el.bookingResult.textContent = "";
+  allSlots = [];
+  currentPage = 0;
+  selectedSlotPage = 0;
+  el.slotsPagination?.classList.add("hidden");
+  updatePaginationControls();
   setMutedText(el.timeSlots, "Загрузка слотов...");
   el.availabilityMeta.textContent = `${et.title} · ${et.durationMinutes} мин · таймзона: ${el.timezone.value}`;
 
