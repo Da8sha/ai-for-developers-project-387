@@ -5,6 +5,11 @@ name: opencode-review
 # команде автора: агент стартует с чистого контекста, без сессии агента,
 # который реализовал изменения, и доверяет только diff.
 #
+# Лимит вызовов модели: не более REVIEW_BUDGET_LIMIT различных HEAD на PR
+# (см. шаг "Reserve review budget" ниже и раздел README). Слот резервируется
+# маркером в комментариях PR ДО вызова модели — повторный запуск (Re-run)
+# обойти ограничение не может: зачтётся тот же HEAD, новый сверх лимита не пройдёт.
+#
 # Ревью-агент ТОЛЬКО комментирует: у него нет AGENT_GITHUB_TOKEN,
 # checkout с persist-credentials: false, инструмент edit запрещён политикой
 # OpenCode (deny), править код и мержить запрещено также промптом.
@@ -55,14 +60,62 @@ jobs:
             echo "matched=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Setup Node.js 24
+      # Бюджет вызовов модели на PR: слот резервируется ДО установки CLI
+      # и вызова модели комментарием-маркером с HEAD SHA. Считаются различные
+      # SHA резервов: повторный запуск того же коммита слот переиспользует
+      # и лимит повторно не тратит, а простой Re-run не даёт новый вызов сверх
+      # лимита. При исчерпании модель не запускается (все шаги ниже гейтятся
+      # budget == 'reserved'), публикуется одно объясняющее сообщение.
+      - name: Reserve review budget
+        id: budget
         if: steps.seen.outputs.matched == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REVIEW_BUDGET_LIMIT: "3"
+        run: |
+          comments="$(gh pr view "$PR_NUMBER" --json comments \
+            --jq '[.comments[].body] | join("\n")')"
+          # Резервы этого PR: различные HEAD SHA с маркером бюджета.
+          reserved_shas="$(printf '%s\n' "$comments" \
+            | grep -o '<!-- opencode-autoreview-budget: [0-9a-f]* -->' \
+            | sed 's/.*: \([0-9a-f]*\) .*/\1/' | sort -u || true)"
+          reserved_count="$(printf '%s\n' "$reserved_shas" | grep -c . || true)"
+          if printf '%s\n' "$reserved_shas" | grep -qx "$HEAD_SHA"; then
+            echo "Резерв на этот HEAD уже есть — переиспользуем слот бюджета."
+            echo "budget=reserved" >> "$GITHUB_OUTPUT"
+          elif [ "$reserved_count" -ge "$REVIEW_BUDGET_LIMIT" ]; then
+            echo "budget=exceeded" >> "$GITHUB_OUTPUT"
+            echo "::warning::Лимит авторевью исчерпан ($reserved_count/$REVIEW_BUDGET_LIMIT): вызов модели не выполняется."
+            {
+              echo "## Авторевью: лимит вызовов исчерпан"
+              echo ""
+              echo "Израсходовано резервов: $reserved_count из $REVIEW_BUDGET_LIMIT на этот PR. Модель не вызывалась."
+            } >> "$GITHUB_STEP_SUMMARY"
+            if ! printf '%s\n' "$comments" | grep -q '<!-- opencode-autoreview-budget-exceeded -->'; then
+              gh pr comment "$PR_NUMBER" --body "<!-- opencode-autoreview-budget-exceeded -->
+          ⚠️ **Лимит автоматического ревью исчерпан** ($reserved_count/$REVIEW_BUDGET_LIMIT).
+
+          Все вызовы модели на этот Pull Request уже израсходованы, поэтому ревью для новых коммитов запускаться не будет, а сам workflow завершается без вызова модели. Повторный запуск (Re-run) лимит не обходит: слоты резервируются по различным коммитам до вызова модели.
+
+          Дальнейшее ревью — вручную по критериям из \`REVIEW.md\`."
+            fi
+          else
+            gh pr comment "$PR_NUMBER" --body "<!-- opencode-autoreview-budget: $HEAD_SHA -->
+          Резерв слота авторевью для коммита \`$HEAD_SHA\` (шаг бюджета перед вызовом модели)."
+            echo "budget=reserved" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js 24
+        if: steps.seen.outputs.matched == 'true' && steps.budget.outputs.budget == 'reserved'
         uses: actions/setup-node@v5
         with:
           node-version: 24
 
       - name: Checkout PR head
-        if: steps.seen.outputs.matched == 'true'
+        if: steps.seen.outputs.matched == 'true' && steps.budget.outputs.budget == 'reserved'
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -70,13 +123,13 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Install OpenCode CLI 2.5.1
-        if: steps.seen.outputs.matched == 'true'
+        if: steps.seen.outputs.matched == 'true' && steps.budget.outputs.budget == 'reserved'
         run: |
           npm install --global @opencode/cli@2.5.1
           opencode --version
 
       - name: Run OpenCode review
-        if: steps.seen.outputs.matched == 'true'
+        if: steps.seen.outputs.matched == 'true' && steps.budget.outputs.budget == 'reserved'
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
