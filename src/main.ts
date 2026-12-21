@@ -26,7 +26,15 @@ const el = {
     "availability-meta",
   ) as HTMLParagraphElement,
   timeSlots: document.getElementById("time-slots") as HTMLDivElement,
-  slotsMore: document.getElementById("slots-more") as HTMLButtonElement | null,
+  slotsPagination: document.getElementById(
+    "slots-pagination",
+  ) as HTMLDivElement | null,
+  slotsFirst: document.getElementById(
+    "slots-first",
+  ) as HTMLButtonElement | null,
+  slotsPrev: document.getElementById("slots-prev") as HTMLButtonElement | null,
+  slotsNext: document.getElementById("slots-next") as HTMLButtonElement | null,
+  slotsLast: document.getElementById("slots-last") as HTMLButtonElement | null,
   backToSlots: document.getElementById(
     "back-to-slots",
   ) as HTMLButtonElement | null,
@@ -85,8 +93,14 @@ const el = {
 let selectedEventType: EventType | null = null;
 let selectedSlot: TimeSlot | null = null;
 let slugManuallyEdited = false;
+const PAGE_SIZE = 24;
 let allSlots: TimeSlot[] = [];
-let shownCount = 24;
+let currentPage = 0;
+let selectedSlotPage = 0;
+
+function getTotalPages(): number {
+  return Math.max(1, Math.ceil(allSlots.length / PAGE_SIZE));
+}
 
 function formatSlot(slot: TimeSlot, timeZone?: string): string {
   const tz =
@@ -164,6 +178,11 @@ async function selectEventType(
   el.bookingSection.classList.add("hidden");
   el.bookingResult.classList.add("hidden");
   el.bookingResult.textContent = "";
+  allSlots = [];
+  currentPage = 0;
+  selectedSlotPage = 0;
+  el.slotsPagination?.classList.add("hidden");
+  updatePaginationControls();
   setMutedText(el.timeSlots, "Загрузка слотов...");
   el.availabilityMeta.textContent = `${et.title} · ${et.durationMinutes} мин · таймзона: ${el.timezone.value}`;
 
@@ -173,21 +192,43 @@ async function selectEventType(
     const to = new Date(now.getTime() + 15 * 24 * 60 * 60 * 1000).toISOString();
     const slots = await fetchAvailability(et.slug, from, to, el.timezone.value);
     allSlots = slots;
-    shownCount = 24;
+    currentPage = 0;
+    selectedSlotPage = 0;
     renderSlots();
   } catch (e) {
+    allSlots = [];
+    currentPage = 0;
+    selectedSlotPage = 0;
+    el.slotsPagination?.classList.add("hidden");
+    updatePaginationControls();
     setErrorText(el.timeSlots, (e as Error).message);
   }
+}
+
+function updatePaginationControls(): void {
+  const pages = getTotalPages();
+  const atStart = currentPage <= 0;
+  const atEnd = currentPage >= pages - 1;
+  if (el.slotsFirst) el.slotsFirst.disabled = atStart;
+  if (el.slotsPrev) el.slotsPrev.disabled = atStart;
+  if (el.slotsNext) el.slotsNext.disabled = atEnd;
+  if (el.slotsLast) el.slotsLast.disabled = atEnd;
 }
 
 function renderSlots(): void {
   el.timeSlots.textContent = "";
   if (allSlots.length === 0) {
     setMutedText(el.timeSlots, "Нет доступных слотов на ближайшую неделю");
-    el.slotsMore?.classList.add("hidden");
+    el.slotsPagination?.classList.add("hidden");
+    updatePaginationControls();
     return;
   }
-  const toShow = allSlots.slice(0, shownCount);
+  el.slotsPagination?.classList.remove("hidden");
+  const pages = getTotalPages();
+  if (currentPage > pages - 1) currentPage = pages - 1;
+  if (currentPage < 0) currentPage = 0;
+  const start = currentPage * PAGE_SIZE;
+  const toShow = allSlots.slice(start, start + PAGE_SIZE);
   for (const slot of toShow) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -198,15 +239,23 @@ function renderSlots(): void {
     btn.addEventListener("click", () => selectSlot(slot, btn));
     el.timeSlots.appendChild(btn);
   }
-  if (el.slotsMore) {
-    if (allSlots.length > shownCount) el.slotsMore.classList.remove("hidden");
-    else el.slotsMore.classList.add("hidden");
+  updatePaginationControls();
+}
+
+function goToSlotPage(page: number): void {
+  const nextPage = Math.min(Math.max(page, 0), getTotalPages() - 1);
+  if (nextPage === currentPage) {
+    updatePaginationControls();
+    return;
   }
+  currentPage = nextPage;
+  renderSlots();
 }
 
 function selectSlot(slot: TimeSlot, btn: HTMLElement): void {
   el.conflictBanner?.classList.add("hidden");
   selectedSlot = slot;
+  selectedSlotPage = currentPage;
   for (const b of el.timeSlots.querySelectorAll(".slot")) {
     b.classList.remove("selected");
   }
@@ -221,6 +270,18 @@ function selectSlot(slot: TimeSlot, btn: HTMLElement): void {
 }
 
 el.backToSlots?.addEventListener("click", () => {
+  const selectedIndex = selectedSlot
+    ? allSlots.findIndex((slot) => slot.startAt === selectedSlot?.startAt)
+    : -1;
+  const pages = getTotalPages();
+  const targetPage =
+    selectedIndex >= 0
+      ? Math.floor(selectedIndex / PAGE_SIZE)
+      : Math.min(Math.max(selectedSlotPage, 0), pages - 1);
+  if (targetPage !== currentPage) {
+    currentPage = targetPage;
+    renderSlots();
+  }
   el.bookingSection.classList.add("hidden");
   el.availabilitySection.classList.remove("hidden");
   el.availabilitySection.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -307,7 +368,7 @@ el.form.addEventListener("submit", async (e) => {
         el.timezone.value,
       );
       allSlots = slots;
-      shownCount = 24;
+      currentPage = 0;
       renderSlots();
     }
   } catch (err) {
@@ -332,9 +393,15 @@ el.form.addEventListener("submit", async (e) => {
             new Date(now.getTime() + 15 * 24 * 60 * 60 * 1000).toISOString(),
             el.timezone.value,
           );
-          shownCount = 24;
+          currentPage = 0;
+          selectedSlotPage = 0;
           renderSlots();
         } catch {
+          allSlots = [];
+          currentPage = 0;
+          selectedSlotPage = 0;
+          el.slotsPagination?.classList.add("hidden");
+          updatePaginationControls();
           setErrorText(el.timeSlots, "API недоступно. Попробуйте позже.");
         }
       }
@@ -623,10 +690,12 @@ function initHeroActions(): void {
     el.ownerSection?.scrollIntoView({ behavior: "smooth", block: "start" });
   });
 
-  el.slotsMore?.addEventListener("click", () => {
-    shownCount += 24;
-    renderSlots();
-  });
+  el.slotsFirst?.addEventListener("click", () => goToSlotPage(0));
+  el.slotsPrev?.addEventListener("click", () => goToSlotPage(currentPage - 1));
+  el.slotsNext?.addEventListener("click", () => goToSlotPage(currentPage + 1));
+  el.slotsLast?.addEventListener("click", () =>
+    goToSlotPage(getTotalPages() - 1),
+  );
 
   el.timezone.addEventListener("change", async () => {
     if (selectedEventType) {

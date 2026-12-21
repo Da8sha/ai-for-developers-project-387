@@ -17,6 +17,15 @@ import {
 } from "./store.js";
 
 const OWNER_TOKEN = "mock-owner";
+const DEFAULT_PAGE = 1;
+const DEFAULT_PAGE_SIZE = 20;
+const MAX_PAGE_SIZE = 100;
+
+function parsePositiveInt(value: unknown, fallback: number): number {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return fallback;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : fallback;
+}
 
 function auth(
   req: express.Request,
@@ -233,8 +242,11 @@ export function createApp(): express.Express {
       if (!isNaN(t))
         filtered = filtered.filter((b) => new Date(b.startAt).getTime() < t);
     }
-    const p = parseInt(page ?? "1", 10) || 1;
-    const ps = parseInt(pageSize ?? "20", 10) || 20;
+    const p = parsePositiveInt(page, DEFAULT_PAGE);
+    const ps = Math.min(
+      parsePositiveInt(pageSize, DEFAULT_PAGE_SIZE),
+      MAX_PAGE_SIZE,
+    );
     const start = (p - 1) * ps;
     const items = filtered.slice(start, start + ps);
     res.json({ items, total: filtered.length });

@@ -10,7 +10,7 @@
 ## Решение
 
 - Проверка овербукинга в `POST /public/bookings` (момент подтверждения), по `ownerId`: новое `[start, end)` пересекается с любым `confirmed` бронированием владельца `newStart < bookedEnd && newEnd > bookedStart` → `409`. Кто первый нажал — бронирует.
-- `GET availability` исключает перекрывающиеся слоты (`hasOverlap` по ownerId), возвращает до 24, сгенерированных с запасом 500.
+- `GET availability` исключает перекрывающиеся слоты (`hasOverlap` по ownerId), возвращает до 500 слотов (фронтенд показывает по 24 на страницу, см. [ADR-0005-E](0005-api-fallback-and-ux.md)).
 - Валидация слота: `start ∈ generateTimeSlots(duration)` (окно, 09-18 MSK, сетка 15, не выходные) иначе `400`.
 - Конвертация: хранение `UTC ISO`, генерация в `Europe/Moscow`, отображение `formatSlot(slot, guestTimezone)` через `Intl timeZone`.
 - Хранилище `bookings` в `mockData.ts` + `localStorage`.

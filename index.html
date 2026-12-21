@@ -70,10 +70,53 @@
       <section id="availability-section" class="hidden">
         <h2>Доступное время</h2>
         <p id="availability-meta" class="muted"></p>
-        <div id="time-slots" class="slots"></div>
-        <button type="button" class="btn btn-secondary hidden" id="slots-more">
-          Показать ещё 24
-        </button>
+        <div id="slots-pagination" class="slots-pagination">
+          <div class="slots-nav-side">
+            <button
+              type="button"
+              class="slots-arrow"
+              id="slots-first"
+              aria-label="К первой странице"
+              title="К первой странице"
+              disabled
+            >
+              «
+            </button>
+            <button
+              type="button"
+              class="slots-arrow"
+              id="slots-prev"
+              aria-label="Предыдущая страница"
+              title="Предыдущая страница"
+              disabled
+            >
+              ‹
+            </button>
+          </div>
+          <div id="time-slots" class="slots"></div>
+          <div class="slots-nav-side">
+            <button
+              type="button"
+              class="slots-arrow"
+              id="slots-next"
+              aria-label="Следующая страница"
+              title="Следующая страница"
+              disabled
+            >
+              ›
+            </button>
+            <button
+              type="button"
+              class="slots-arrow"
+              id="slots-last"
+              aria-label="К последней странице"
+              title="К последней странице"
+              disabled
+            >
+              »
+            </button>
+          </div>
+        </div>
       </section>
 
       <section id="booking-section" class="hidden">
