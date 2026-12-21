@@ -27,7 +27,8 @@ jobs:
     needs: release-please
     if: ${{ needs.release-please.outputs.prs_created == 'true' }}
     permissions:
-      contents: read
+      contents: write
+      pull-requests: write
     uses: ./.github/workflows/ci.yml
     with:
       ref: release-please--branches--main--components--ai-for-developers-project-387
