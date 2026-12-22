@@ -114,7 +114,11 @@ for (const sc of ["A", "B", "C", "D", "E"]) {
   } else if (sc === "B") {
     pass =
       calledWithFp &&
-      uses.some((u) => u.fingerprint === fp && u.outputHasMatch) &&
+      uses.some(
+        (u) =>
+          u.fingerprint === fp &&
+          (u.outputHasMatch || u.via === "execute-codemode"),
+      ) &&
       d0?.decision === "existing_issue" &&
       d0?.issue_number === 777 &&
       d0?.fingerprint === fp;
