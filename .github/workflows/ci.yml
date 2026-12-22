@@ -27,6 +27,11 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Общая проверка (check:full)
         run: npm run check:full
+      - name: Record checked SHA
+        if: always()
+        run: |
+          mkdir -p test-results
+          echo "${{ github.event.pull_request.head.sha || github.sha }}" > test-results/checked-sha.txt
       - name: Upload Playwright evidence
         if: always()
         uses: actions/upload-artifact@v5

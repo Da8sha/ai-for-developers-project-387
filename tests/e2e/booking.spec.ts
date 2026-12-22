@@ -144,6 +144,7 @@ test.describe("полный сценарий бронирования без п�
 
     const booking = await bookAsGuest(page, et, guest);
     expect(booking.eventTypeId).toBe(et.id);
+    await page.screenshot({ path: "test-results/main-booking-done.png" });
 
     // владелец открывает список бронирований на той же странице
     await page.locator("#owner-cta").click();
@@ -161,6 +162,7 @@ test.describe("полный сценарий бронирования без п�
     await expect(bookingCard).toContainText("Europe/Moscow");
     await expect(bookingCard).toContainText("confirmed");
     await expect(bookingCard).toContainText(et.id);
+    await page.screenshot({ path: "test-results/main-owner-list.png" });
   });
 
   test("конфликт двух гостей: второй получает 409, бронирование одно", async ({
@@ -389,6 +391,10 @@ test.describe("полный сценарий бронирования без п�
     await slots.first().click();
     await expect(page.locator("#booking-section")).not.toHaveClass(/hidden/);
     await expect(page.locator("#availability-section")).toHaveClass(/hidden/);
+    await page.screenshot({
+      path: "test-results/neighbor-booking-form.png",
+      fullPage: true,
+    });
     await page.locator("#back-to-slots").click();
     await expect(page.locator("#availability-section")).not.toHaveClass(
       /hidden/,
@@ -396,6 +402,10 @@ test.describe("полный сценарий бронирования без п�
     await expect(page.locator("#time-slots .slot.selected")).toContainText(
       slotOnPage2,
     );
+    await page.screenshot({
+      path: "test-results/neighbor-back-to-page.png",
+      fullPage: true,
+    });
 
     await page.locator("#slots-prev").click();
     await expect(slots.first()).toHaveText(firstOnPage1);
@@ -412,6 +422,10 @@ test.describe("полный сценарий бронирования без п�
     // кнопка «К ближайшим слотам»: возврат с последней страницы клавиатурой
     await page.locator("#slots-last").click();
     await expect(slots.first()).not.toHaveText(firstOnPage1);
+    await page.screenshot({
+      path: "test-results/main-last-page.png",
+      fullPage: true,
+    });
     const nearest = page.locator("#slots-nearest");
     await expect(nearest).toBeEnabled();
     await expect(nearest).toHaveAttribute("aria-label", "К ближайшим слотам");
@@ -420,6 +434,10 @@ test.describe("полный сценарий бронирования без п�
     await page.keyboard.press("Enter");
     await expect(slots.first()).toHaveText(firstOnPage1);
     await expect(slots.first()).toBeFocused();
+    await page.screenshot({
+      path: "test-results/main-back-to-first.png",
+      fullPage: true,
+    });
     await expect(nearest).toBeDisabled();
     await expect(page.locator("#slots-first")).toBeDisabled();
     await expect(page.locator("#slots-prev")).toBeDisabled();
@@ -482,5 +500,9 @@ test.describe("полный сценарий бронирования без п�
     await page.keyboard.press("Space");
     await expect(slots.first()).toHaveText(firstOnPage1);
     await expect(slots.first()).toBeFocused();
+    await page.screenshot({
+      path: "test-results/mobile-after-space.png",
+      fullPage: true,
+    });
   });
 });
