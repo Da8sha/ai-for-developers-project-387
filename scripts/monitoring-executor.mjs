@@ -91,9 +91,23 @@ export async function executeDecisions({
     try {
       if (d.decision === "existing_issue") {
         const fresh = await listIssues();
-        const target = fresh.find(
-          (i) => i.number === d.issue_number && i.fingerprint === d.fingerprint,
+        const aliases = problem.legacy_fingerprints ?? [];
+        const shared = aliases.some((a) =>
+          (report.problems ?? []).some(
+            (p) => p !== problem && (p.legacy_fingerprints ?? []).includes(a),
+          ),
         );
+        const target = fresh.find(
+          (i) =>
+            i.number === d.issue_number &&
+            (i.fingerprint === d.fingerprint ||
+              aliases.includes(i.fingerprint)),
+        );
+        if (target && shared && aliases.includes(target.fingerprint)) {
+          throw new Error(
+            "ambiguous legacy alias shared by multiple problems; refusing unsafe execution",
+          );
+        }
         if (!target)
           throw new Error(
             `existing_issue #${d.issue_number} not found with fingerprint`,

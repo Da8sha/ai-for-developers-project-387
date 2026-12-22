@@ -62,7 +62,7 @@ jobs:
         run: node scripts/monitoring-check.mjs
       - name: Secret-guard report before handing to agent
         id: pre_guard
-        if: ${{ steps.check.outputs.status == 'failure' }}
+        if: ${{ steps.check.outcome == 'success' && steps.check.outputs.status == 'failure' }}
         continue-on-error: true
         env:
           APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
@@ -143,12 +143,23 @@ jobs:
         env:
           APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
           CHECK_STATUS: ${{ steps.check.outputs.status }}
+          APP_CHECK_OUTCOME: ${{ steps.check.outcome }}
+          APP_CHECK_STATUS: ${{ steps.check.outputs.status }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_OUTCOME: ${{ steps.agent.outcome }}
           MONITORING_JOURNAL_KEY: ${{ steps.journal_key.outputs.key }}
           PRE_GUARD: ${{ steps.pre_guard.outputs.pre_guard }}
         run: |
           status=success
-          if [ "$CHECK_STATUS" = "failure" ] && [ "$PRE_GUARD" != "success" ]; then
+          APP_STATUS="$(node scripts/app-status.mjs)"
+          APP_STATUS="${APP_STATUS#app_status=}"
+          if [ "$APP_STATUS" = "error" ]; then
+            status=error
+            echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
+            : > monitoring-output/search-journal.jsonl
+            echo "1" > monitoring-output/agent-exit.txt
+          elif [ "$CHECK_STATUS" = "failure" ] && [ "$PRE_GUARD" != "success" ]; then
             status=error
             echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
             : > monitoring-output/search-journal.jsonl
@@ -156,7 +167,7 @@ jobs:
           elif [ "$CHECK_STATUS" = "failure" ]; then
             if node scripts/extract-agent-decision.mjs monitoring-output/agent-raw.jsonl monitoring-output/agent-decision.json 2> monitoring-output/agent-error.log; then
               # publish only the sanitized agent stdout (extracted decision text events)
-              node --input-type=commonjs -e "const fs=require('fs');try{const lines=fs.readFileSync('monitoring-output/agent-raw.jsonl','utf8').split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l)}catch{return null}}).filter(e=>e&&e.type==='text').map(e=>e.part?.text||e.text||'').join('');fs.writeFileSync('monitoring-output/agent-output.txt',lines)}catch{fs.writeFileSync('monitoring-output/agent-output.txt','')}"
+              node scripts/agent-output-text.mjs monitoring-output/agent-raw.jsonl monitoring-output/agent-output.txt
             else
               status=error
               [ -f monitoring-output/agent-decision.json ] || echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
@@ -187,7 +198,7 @@ jobs:
             printf 'tainted\n' > monitoring-publish/TAINTED.txt
           fi
           echo "agent_status=$status" >> "$GITHUB_OUTPUT"
-          echo "app_status=${CHECK_STATUS:-success}" >> "$GITHUB_OUTPUT"
+          echo "app_status=$APP_STATUS" >> "$GITHUB_OUTPUT"
       - name: Upload analysis artifacts (30 days)
         if: always()
         uses: actions/upload-artifact@v5
@@ -231,6 +242,7 @@ jobs:
           APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           AGENT_STATUS: ${{ needs.analyze.outputs.agent_status }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           if [ "$AGENT_STATUS" != "success" ]; then
             echo "execute blocked: agent_status=${AGENT_STATUS:-missing}"

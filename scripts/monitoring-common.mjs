@@ -56,7 +56,7 @@ export function fingerprintMarker(fp) {
 // Legacy (pre-T1) fingerprint aliases. Old workflow used a single fallback
 // marker "localsmokefailed" for ANY local build/smoke failure, and
 // missing_app_url used urlKey "<unset>" (unset) or the raw invalid value.
-export function legacyAliasesFor(problem, { rawUrl = "" } = {}) {
+export function legacyAliasesFor(problem, { rawUrl: _rawUrl = "" } = {}) {
   if (
     problem.code === "local_build_failed" ||
     problem.code === "local_smoke_failed"
@@ -69,11 +69,13 @@ export function legacyAliasesFor(problem, { rawUrl = "" } = {}) {
         fingerprintFor("missing_app_url", "<unset>", "APP_URL is not set"),
       ];
     }
-    if (rawUrl) {
-      return [
-        fingerprintFor("missing_app_url", rawUrl, "APP_URL is not a valid URL"),
-      ];
-    }
+    return [
+      fingerprintFor(
+        "missing_app_url",
+        "<APP_URL>",
+        "APP_URL is not a valid URL",
+      ),
+    ];
   }
   return [];
 }

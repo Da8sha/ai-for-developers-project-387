@@ -7,8 +7,6 @@
 
 import { readFile } from "node:fs/promises";
 
-import { fingerprintMarker } from "./monitoring-common.mjs";
-
 export const DECISION_TYPES = ["create_issue", "existing_issue"];
 
 export function validateDecision(decision, report, knownIssues) {
@@ -53,10 +51,22 @@ export function validateDecision(decision, report, knownIssues) {
   if (decision.search_error === true) return { ok: false, errors };
 
   const known = new Map();
+  const aliasToCurrent = new Map();
+  for (const prob of problems) {
+    for (const alias of prob.legacy_fingerprints ?? []) {
+      if (!aliasToCurrent.has(alias)) aliasToCurrent.set(alias, []);
+      aliasToCurrent.get(alias).push(prob.fingerprint);
+    }
+  }
+  const addKnown = (keyFp, number) => {
+    if (!known.has(keyFp)) known.set(keyFp, []);
+    if (!known.get(keyFp).includes(number)) known.get(keyFp).push(number);
+  };
   for (const issue of knownIssues ?? []) {
     if (issue?.state === "open" && issue.fingerprint) {
-      if (!known.has(issue.fingerprint)) known.set(issue.fingerprint, []);
-      known.get(issue.fingerprint).push(issue.number);
+      addKnown(issue.fingerprint, issue.number);
+      for (const current of aliasToCurrent.get(issue.fingerprint) ?? [])
+        addKnown(current, issue.number);
     }
   }
   const byFp = new Map(problems.map((p) => [p.fingerprint, p]));
@@ -125,6 +135,13 @@ export function validateDecision(decision, report, knownIssues) {
 
 // T0-confirmed extraction: opencode run --format json emits JSONL events;
 // final text is in `text` events; exactly one marker block must be present.
+export function textFromEvents(events) {
+  return events
+    .filter((e) => e?.type === "text")
+    .map((e) => e.part?.text ?? e.text ?? "")
+    .join("");
+}
+
 export function extractDecisionFromStdout(stdoutText) {
   const texts = [];
   for (const line of String(stdoutText).split("\n")) {
@@ -150,8 +167,6 @@ export function extractDecisionFromStdout(stdoutText) {
     );
   return JSON.parse(blocks[0][1].trim());
 }
-
-export { fingerprintMarker };
 
 if (
   import.meta.url === `file://${process.argv[1]}`.replace(/\\/g, "/") ||
