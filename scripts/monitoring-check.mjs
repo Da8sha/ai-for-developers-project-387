@@ -226,9 +226,9 @@ const outputs = [
 if (process.env.GITHUB_OUTPUT) {
   await appendFile(process.env.GITHUB_OUTPUT, `${outputs.join("\n")}\n`);
 }
-if (process.env.GITHUB_STEP_SUMMARY) {
-  await appendFile(process.env.GITHUB_STEP_SUMMARY, report);
-}
+// No Step Summary here: unguarded report must never be published.
+// Summary is written later only from guard-passed publish copies
+// (scripts/write-step-summary.mjs).
 console.log(
   `[monitoring] status=${result.status} problem=${result.problem_code || "-"} checks=${checks.length}`,
 );

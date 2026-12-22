@@ -197,6 +197,7 @@ jobs:
             status=error
             printf 'tainted\n' > monitoring-publish/TAINTED.txt
           fi
+          node scripts/write-step-summary.mjs monitoring-publish
           echo "agent_status=$status" >> "$GITHUB_OUTPUT"
           echo "app_status=$APP_STATUS" >> "$GITHUB_OUTPUT"
       - name: Upload analysis artifacts (30 days)
@@ -217,7 +218,7 @@ jobs:
       contents: read
       issues: write
     outputs:
-      execute_status: ${{ steps.exec.outputs.execute_status }}
+      execute_status: ${{ steps.pub_guard.outputs.execute_status || steps.exec.outputs.execute_status }}
       issue_numbers: ${{ steps.exec.outputs.issue_numbers }}
     steps:
       - uses: actions/checkout@v5
@@ -242,7 +243,6 @@ jobs:
           APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           AGENT_STATUS: ${{ needs.analyze.outputs.agent_status }}
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           if [ "$AGENT_STATUS" != "success" ]; then
             echo "execute blocked: agent_status=${AGENT_STATUS:-missing}"
@@ -259,12 +259,35 @@ jobs:
           numbers="$(jq -r '[(.results // [])[] | select(.issue_number) | .issue_number] | join(",")' monitoring-output/execute-result.json 2>/dev/null || true)"
           echo "execute_status=$status" >> "$GITHUB_OUTPUT"
           echo "issue_numbers=$numbers" >> "$GITHUB_OUTPUT"
+      - name: Publish execution result through guard
+        id: pub_guard
+        if: always()
+        env:
+          APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          EXEC_STATUS: ${{ steps.exec.outputs.execute_status }}
+        run: |
+          # Writes may already have occurred if the executor ran; a guard
+          # failure here withholds the result file and fails the gate —
+          # it does not claim earlier writes were undone.
+          if [ "$EXEC_STATUS" != "success" ]; then
+            echo "execute_status=$EXEC_STATUS" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if node scripts/publish-guard.mjs monitoring-output monitoring-output-publish execute-result.json; then
+            echo "execute_status=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish-guard withheld execute-result.json (partial execution may have occurred)"
+            printf 'tainted\n' > monitoring-output-publish/TAINTED.txt
+            echo "execute_status=error" >> "$GITHUB_OUTPUT"
+          fi
       - name: Upload execution result
         if: always()
         uses: actions/upload-artifact@v5
         with:
           name: monitoring-execute-${{ github.run_id }}
-          path: monitoring-output/execute-result.json
+          path: monitoring-output-publish/
           retention-days: 30
           if-no-files-found: warn
 
