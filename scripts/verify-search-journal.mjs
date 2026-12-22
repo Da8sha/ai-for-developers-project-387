@@ -114,9 +114,9 @@ if (process.argv[1]?.endsWith("verify-search-journal.mjs")) {
     const journal = journalText.trim() ? parseLines(journalText) : [];
     const report = JSON.parse(await readFile(reportPath, "utf8"));
     const decision = JSON.parse(await readFile(decisionPath, "utf8"));
-    const agentExit = Number(
-      (await readFile(exitPath, "utf8").catch(() => "0")).trim() || 0,
-    );
+    const exitRaw = await readFile(exitPath, "utf8").catch(() => "");
+    const agentExit =
+      exitRaw.trim() === "" ? Number.NaN : Number(exitRaw.trim());
     const rawText = rawPath
       ? await readFile(rawPath, "utf8").catch(() => "")
       : "";

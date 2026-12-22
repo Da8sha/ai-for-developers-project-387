@@ -41,7 +41,8 @@ export default Plugin.define({
           additionalProperties: false,
         },
         options: { namespace: "monitoring", codemode: true },
-        execute: async (input: { fingerprint: string }) => {
+        execute: async (rawInput: unknown) => {
+          const input = rawInput as { fingerprint: string };
           const journalPath = process.env.MONITORING_SEARCH_JOURNAL;
           const key = process.env.MONITORING_JOURNAL_KEY ?? "";
           const repo = process.env.GH_REPO ?? "";
