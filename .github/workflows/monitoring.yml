@@ -1,29 +1,38 @@
 name: monitoring
 
-# Periodic check: local build + smoke (vite preview -> 200 OK) and external
-# availability of the deployed app at APP_URL (/, /health -> 2xx).
-# Runs daily at 06:00 UTC and on demand via workflow_dispatch.
-# Full report is uploaded as a 14-day artifact; on failure a deduplicated
-# issue (stable fingerprint marker, label "monitoring") is created/commented
-# and the job fails. Existing issues are never closed; no PRs are created.
-
+# Agent monitoring (spec #40, tasks #42-46): analyze -> execute -> report.
+# analyze (issues: read) collects a masked report and asks the agent for a
+# structured decision via stdout; execute (issues: write) validates the whole
+# decision and only then writes Issues; report is the final gate. The agent
+# never receives a write token or the APP_URL secret. Existing issues are
+# never closed or deleted; no PRs are created.
 on:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
+    inputs:
+      demo_unreachable:
+        description: "Demo: probe http://127.0.0.1:9 instead of APP_URL"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: monitoring
   cancel-in-progress: false
 
 jobs:
-  smoke:
+  analyze:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      app_status: ${{ steps.agent_final.outputs.app_status }}
+      agent_status: ${{ steps.agent_final.outputs.agent_status }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -33,132 +42,179 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - run: node scripts/smoke-test.mjs
-      - name: Check deployed application (APP_URL)
-        id: external
+      - name: Local build (failure is recorded, does not stop collection)
+        id: build
+        continue-on-error: true
+        run: npm run build
+      - name: Local smoke (failure is recorded, does not stop collection)
+        id: smoke
+        continue-on-error: true
+        run: node scripts/smoke-test.mjs
+      - name: Check deployed application
+        id: check
         continue-on-error: true
         env:
-          APP_URL: ${{ secrets.APP_URL }}
+          APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
+          MONITORING_DEMO: ${{ inputs.demo_unreachable && 'true' || 'false' }}
+          CHECKED_SHA: ${{ github.sha }}
+          LOCAL_BUILD_FAILED: ${{ steps.build.outcome == 'failure' && 'true' || 'false' }}
+          LOCAL_SMOKE_FAILED: ${{ steps.smoke.outcome == 'failure' && 'true' || 'false' }}
         run: node scripts/monitoring-check.mjs
-      - name: Upload monitoring report artifact
+      - name: Read-only issue search facts for the agent
+        id: search
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/monitoring-search.mjs monitoring-output/known-issues.json
+      - name: Install OpenCode CLI 2.5.1
+        id: cli
+        if: ${{ steps.check.outputs.status == 'failure' }}
+        continue-on-error: true
+        run: |
+          npm install --global @opencode/cli@2.5.1
+          opencode --version
+      - name: "Agent decision via stdout (T0 method --format json)"
+        id: agent
+        if: ${{ steps.check.outputs.status == 'failure' && steps.cli.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_CONFIG_CONTENT: '{"permission":{"question":"deny","external_directory":"deny","edit":"deny","read":{"**/.env*":"deny","**/.env.example":"allow"}},"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"},{"action":"read","resource":"**/.env*","effect":"deny"},{"action":"read","resource":"**/.env.example","effect":"allow"},{"action":"bash","resource":"gh*","effect":"deny"}],"tools":{"question":false,"edit":false,"bash":false}}'
+          OPENCODE_DISABLE_AUTOUPDATE: "true"
+          SEARCH_STATUS: ${{ steps.search.outcome }}
+        run: |
+          cat > /tmp/monitoring-agent-prompt.md <<'PROMPT_EOF'
+          Ты запущен в GitHub Actions мониторинга и НИЧЕГО не пишешь в Issues.
+          Прочитай monitoring-output/report.md, monitoring-output/result.json и
+          monitoring-output/known-issues.json (обезличенные метаданные открытых
+          Issue: number/title/url/fingerprint). SEARCH_STATUS вне текста — env.
+          Если SEARCH_STATUS != "success" — верни только маркерный блок с
+          {"decisions":[],"search_error":true}.
+          Иначе для КАЖДОЙ проблемы из result.json сформируй решение:
+          create_issue (issue_number=null), если нет открытой Issue с этим
+          fingerprint в known-issues.json; existing_issue с её номером, если есть.
+          Если проблем нет — decisions: [] и search_error=false.
+          Ответь ТОЛЬКО одним блоком:
+          <!-- monitoring-decision -->
+          {"decisions":[{"code":"...","fingerprint":"...","decision":"create_issue|existing_issue","issue_number":null,"rationale":"..."}],"search_error":false}
+          <!-- /monitoring-decision -->
+          Запрещено: любые gh-команды, запись файлов, секреты (APP_URL не передаётся).
+          PROMPT_EOF
+          opencode run --format json --model opencode/deepseek-v4.1-flash \
+            "$(cat /tmp/monitoring-agent-prompt.md)" < /dev/null > /tmp/agent-raw.jsonl 2> /tmp/agent-stderr.log || echo "agent-exit=$?" >> "$GITHUB_OUTPUT"
+          cp /tmp/agent-raw.jsonl monitoring-output/agent-raw.jsonl
+      - name: Extract and secret-guard the decision (raw stdout never published)
+        id: agent_final
+        if: always()
+        continue-on-error: true
+        env:
+          APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
+          CHECK_STATUS: ${{ steps.check.outputs.status }}
+          AGENT_OUTCOME: ${{ steps.agent.outcome }}
+        run: |
+          status=success
+          if [ "$CHECK_STATUS" = "failure" ]; then
+            if node scripts/extract-agent-decision.mjs monitoring-output/agent-raw.jsonl monitoring-output/agent-decision.json 2> monitoring-output/agent-error.log; then
+              # publish only the sanitized agent stdout (extracted decision text events)
+              node --input-type=commonjs -e "const fs=require('fs');try{const lines=fs.readFileSync('monitoring-output/agent-raw.jsonl','utf8').split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l)}catch{return null}}).filter(e=>e&&e.type==='text').map(e=>e.part?.text||e.text||'').join('');fs.writeFileSync('monitoring-output/agent-output.txt',lines)}catch{fs.writeFileSync('monitoring-output/agent-output.txt','')}"
+            else
+              status=error
+              cp monitoring-output/agent-error.log monitoring-output/agent-error.log 2>/dev/null || true
+              [ -f monitoring-output/agent-decision.json ] || echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
+            fi
+            rm -f monitoring-output/agent-raw.jsonl
+          else
+            echo '{"decisions":[],"search_error":false}' > monitoring-output/agent-decision.json
+            : > monitoring-output/agent-output.txt
+          fi
+          # secret-guard before artifact upload: a tainted file is not published
+          for f in monitoring-output/report.md monitoring-output/result.json monitoring-output/agent-decision.json monitoring-output/agent-output.txt monitoring-output/agent-error.log monitoring-output/known-issues.json; do
+            [ -f "$f" ] || continue
+            if [ -n "$APP_URL" ] && grep -Fq "$APP_URL" "$f"; then
+              echo "secret-guard: $f contains APP_URL; refusing to publish"; rm -f "$f"; status=error
+            fi
+          done
+          echo "agent_status=$status" >> "$GITHUB_OUTPUT"
+          echo "app_status=${CHECK_STATUS:-success}" >> "$GITHUB_OUTPUT"
+      - name: Upload analysis artifacts (30 days)
         if: always()
         uses: actions/upload-artifact@v5
         with:
           name: monitoring-${{ github.run_id }}
           path: monitoring-output/
-          retention-days: 14
+          retention-days: 30
           if-no-files-found: warn
-      - name: Create or comment alert issue on failure
-        id: alert
-        if: always() && (failure() || steps.external.outputs.status == 'failure')
+
+  execute:
+    needs: analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      execute_status: ${{ steps.exec.outputs.execute_status }}
+      issue_numbers: ${{ steps.exec.outputs.issue_numbers }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Download analysis artifacts
+        uses: actions/download-artifact@v5
+        with:
+          name: monitoring-${{ github.run_id }}
+          path: monitoring-output
+      - name: Validate whole decision, then execute (no writes on invalid)
+        id: exec
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          EXT_STATUS: ${{ steps.external.outputs.status }}
-          EXT_CODE: ${{ steps.external.outputs.problem_code }}
-          EXT_ERROR: ${{ steps.external.outputs.problem_error }}
-          EXT_HTTP: ${{ steps.external.outputs.http_status }}
-          EXT_FP: ${{ steps.external.outputs.fingerprint }}
-          APP_URL: ${{ secrets.APP_URL }}
         run: |
-          if [ -n "$EXT_FP" ]; then
-            fp="$EXT_FP"; code="$EXT_CODE"; err="$EXT_ERROR"; http="$EXT_HTTP"
+          status=success
+          if node scripts/monitoring-executor.mjs monitoring-output/agent-decision.json monitoring-output/result.json monitoring-output/execute-result.json; then
+            echo "executor ok"
           else
-            fp="localsmokefailed"; code="local_smoke_failed"; err="Local build/smoke check failed (see run log)"; http="n/a"
+            status=error
           fi
-          marker="<!-- monitoring-fingerprint:$fp -->"
-          {
-            echo "$marker"
-            echo "<!-- monitoring-alert -->"
-            echo
-            echo "## Monitoring problem: $code"
-            echo
-            echo "- Application: $APP_URL"
-            echo "- Result: failure"
-            echo "- HTTP status / error: $http / $err"
-            echo "- Detected at (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "- Fingerprint: $fp"
-            echo "- Run: $RUN_URL"
-            echo "- Ref: $GITHUB_REF ($GITHUB_SHA)"
-            echo
-            echo "## Reproduction"
-            echo
-            echo '```bash'
-            echo "curl -i \"\$APP_URL/\""
-            echo "curl -i \"\$APP_URL/health\""
-            echo '```'
-            if [ -f monitoring-output/report.md ]; then
-              echo
-              echo "## Report excerpt"
-              echo
-              cat monitoring-output/report.md
-            fi
-          } > issue-body.md
-          existing="$(gh issue list --state open --limit 100 --json number,body --jq "[.[] | select(.body | contains(\"$marker\"))] | first | .number // empty")"
-          if [ -n "$existing" ]; then
-            echo "Fingerprint $fp already registered in issue #$existing; commenting instead of creating a duplicate"
-            gh issue comment "$existing" --body-file issue-body.md
-            issue_number="$existing"
-          else
-            echo "New problem fingerprint $fp; creating issue"
-            issue_number="$(gh issue create --title "Monitoring: $code" --label monitoring --body-file issue-body.md | grep -oE '[0-9]+$')"
-          fi
-          echo "issue_number=$issue_number" >> "$GITHUB_OUTPUT"
-      - name: Install OpenCode CLI for monitoring analysis
-        if: ${{ always() && steps.alert.outputs.issue_number != '' }}
-        continue-on-error: true
-        run: |
-          npm install --global @opencode/cli@2.5.1
-          opencode --version
-      - name: Hand monitoring result to OpenCode agent for analysis
-        if: ${{ always() && steps.alert.outputs.issue_number != '' }}
-        continue-on-error: true
-        timeout-minutes: 15
+          numbers="$(jq -r '[(.results // [])[] | select(.issue_number) | .issue_number] | join(",")' monitoring-output/execute-result.json 2>/dev/null || true)"
+          echo "execute_status=$status" >> "$GITHUB_OUTPUT"
+          echo "issue_numbers=$numbers" >> "$GITHUB_OUTPUT"
+      - name: Upload execution result
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: monitoring-execute-${{ github.run_id }}
+          path: monitoring-output/execute-result.json
+          retention-days: 30
+          if-no-files-found: warn
+
+  report:
+    if: always()
+    needs: [analyze, execute]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - name: Final gate from independent statuses
         env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENCODE_CONFIG_CONTENT: '{"permission":{"question":"deny","external_directory":"deny","edit":"deny","read":{"**/.env*":"deny","**/.env.example":"allow"}},"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"},{"action":"read","resource":"**/.env*","effect":"deny"},{"action":"read","resource":"**/.env.example","effect":"allow"}],"tools":{"question":false,"edit":false}}'
-          OPENCODE_DISABLE_AUTOUPDATE: "true"
-          ALERT_ISSUE_NUMBER: ${{ steps.alert.outputs.issue_number }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          REPORT_MD: monitoring-output/report.md
-          RESULT_JSON: monitoring-output/result.json
+          APP_STATUS: ${{ needs.analyze.outputs.app_status }}
+          AGENT_STATUS: ${{ needs.analyze.outputs.agent_status }}
+          EXECUTE_STATUS: ${{ needs.execute.outputs.execute_status }}
         run: |
-          cat > /tmp/monitoring-agent-prompt.md <<'PROMPT_EOF'
-          Ты запущен в GitHub Actions мониторинга. Проанализируй результат проверки
-          приложения и опубликуй вывод комментарием в alert-Issue.
-
-          Контекст (значения — через env, не из текста):
-          - номер alert-Issue: см. env ALERT_ISSUE_NUMBER
-          - запуск мониторинга: см. env RUN_URL
-          - отчёт скрипта: см. env REPORT_MD и RESULT_JSON
-
-          Что сделать:
-          1. Прочитай monitoring-output/report.md и monitoring-output/result.json
-             (код проблемы, HTTP-статус, длительности, fingerprint) и тело/комментарии
-             alert-Issue через `gh issue view $ALERT_ISSUE_NUMBER`.
-          2. Если в Issue уже есть комментарий с маркером
-             <!-- monitoring-agent-analysis --> для этого fingerprint — завершись
-             без действий (идемпотентность по rerun того же запуска).
-          3. Опубликуй один комментарий в alert-Issue (`gh issue comment`):
-             маркер <!-- monitoring-agent-analysis -->, затем: что упало
-             (локальный smoke или внешняя проверка), вероятная причина по данным
-             отчёта, что проверить человеку в первую очередь (Render: деплой/сервис
-             по `APP_URL`, холодный старт free-плана, health-check) и рекомендуемое
-             следующее действие. Не выдумывай данные, которых нет в отчёте.
-          4. Запрещено: менять код и любые файлы репозитория, создавать ветки/PR,
-             закрывать или переоткрывать Issue, ставить/снимать метки кроме уже
-             имеющейся у alert-Issue, печатать значения секретов (APP_URL маскируется
-             скриптом — не пытайся его восстановить).
-          PROMPT_EOF
-          opencode run --standalone --auto --archived \
-            --model opencode/deepseek-v4.1-flash \
-            "$(cat /tmp/monitoring-agent-prompt.md)" < /dev/null
-      - name: Fail job if a check failed
-        if: always() && (failure() || steps.external.outputs.status == 'failure')
-        run: |
-          echo "Monitoring check failed (external status: ${{ steps.external.outputs.status || 'not-run' }})"
-          exit 1
+          echo "app_status=${APP_STATUS:-unknown} agent_status=${AGENT_STATUS:-unknown} execute_status=${EXECUTE_STATUS:-unknown}"
+          if [ "${APP_STATUS:-}" != "success" ] || [ "${AGENT_STATUS:-}" != "success" ] || [ "${EXECUTE_STATUS:-}" != "success" ]; then
+            echo "Monitoring gate failed"
+            exit 1
+          fi
+          echo "Monitoring gate passed (healthy: no_action, no issue created)"
