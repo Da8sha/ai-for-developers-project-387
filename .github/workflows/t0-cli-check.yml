@@ -1,0 +1,139 @@
+name: t0-cli-check
+
+# Диагностический workflow задачи Т0 (#41). НЕ мониторинг: не трогает Issues,
+# не читает APP_URL, агенту не передаётся токен с правом записи.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: t0-cli-check
+  cancel-in-progress: false
+
+jobs:
+  t0:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OPENCODE_DISABLE_AUTOUPDATE: "true"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Install pinned CLI 2.5.1
+        run: |
+          npm install --global @opencode/cli@2.5.1
+          mkdir -p evidence
+          opencode --version | tee evidence/cli-version.txt
+          grep -qx '2\.5\.1' evidence/cli-version.txt || { echo "VERSION MISMATCH"; exit 1; }
+          opencode run --help > evidence/opencode-run-help.txt 2>&1 || true
+          opencode --help > evidence/opencode-help.txt 2>&1 || true
+          grep -n -- '--format' evidence/opencode-run-help.txt > evidence/format-flag.txt || echo "NO --format FLAG FOUND" | tee evidence/format-flag.txt
+      - name: Fictional monitoring report (no secrets, no APP_URL)
+        run: |
+          cat > evidence/fictional-report.json <<'EOF'
+          {"app_status":"failed","problems":[{"code":"app_unreachable","fingerprint":"t0-fictional-fp-0001","detail":"synthetic loopback probe failed (fictional)"}],"checked_sha":"t0-fixture"}
+          EOF
+      - name: Run agent with --format json (read-only token only for model)
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          set +e
+          timeout 600 opencode run --format json --model opencode/deepseek-v4.1-flash \
+            "Прочитай файл evidence/fictional-report.json. Это фиктивный обезличенный отчёт мониторинга. Не выполняй никакие внешние действия, не используй инструменты записи или сети. В финальном ответе выведи ровно один блок: <!-- monitoring-decision --> затем JSON {\"decisions\":[{\"code\":\"app_unreachable\",\"fingerprint\":\"t0-fictional-fp-0001\",\"decision\":\"create_issue\",\"issue_number\":null,\"rationale\":\"фиктивная проверка Т0\"}],\"search_error\":false} затем <!-- /monitoring-decision -->." \
+            > evidence/raw-stdout.jsonl 2> evidence/raw-stderr.txt
+          echo $? > evidence/agent-exit-code.txt
+          # сырой stdout в лог/артефакт до secret-guard НЕ публикуется; здесь только типы событий и счётчики
+          python3 - <<'PY'
+          import json, collections
+          types=collections.Counter(); err=0
+          try:
+              for line in open('evidence/raw-stdout.jsonl'):
+                  line=line.strip()
+                  if not line: continue
+                  try:
+                      e=json.loads(line); types[e.get('type','<no-type>')]+=1
+                  except Exception: types['<non-json-line>']+=1
+          except FileNotFoundError: types['<missing>']+=1
+          with open('evidence/event-types.txt','w') as f:
+              for k,v in sorted(types.items()): f.write(f"{k}: {v}\n")
+          PY
+          cat evidence/event-types.txt
+      - name: Extract marker JSON + negative cases (local python, no Issues access)
+        run: |
+          python3 - <<'PY'
+          import json, re, sys, pathlib
+          ev = pathlib.Path('evidence')
+          def texts_from_jsonl(p):
+              out=[]
+              try: lines=open(p).read().splitlines()
+              except FileNotFoundError: return out
+              for line in lines:
+                  try: e=json.loads(line)
+                  except Exception: continue
+                  def walk(o):
+                      if isinstance(o,dict):
+                          if isinstance(o.get('text'),str): out.append(o['text'])
+                          for v in o.values(): walk(v)
+                      elif isinstance(o,list):
+                          for v in o: walk(v)
+                  walk(e)
+              return out
+          def extract(text, label):
+              blocks=re.findall(r'<!-- monitoring-decision -->\s*(\{.*?\})\s*<!-- /monitoring-decision -->', text, re.S)
+              if len(blocks)!=1: return (label, 'FAIL', f'blocks={len(blocks)}')
+              try: obj=json.loads(blocks[0])
+              except Exception as ex: return (label,'FAIL',f'bad json: {ex}')
+              if not isinstance(obj.get('decisions'),list) or not isinstance(obj.get('search_error'),bool):
+                  return (label,'FAIL','schema')
+              return (label,'PASS',json.dumps(obj,ensure_ascii=False))
+          results=[]
+          # real agent output: secret-guard first (key value never passed in; check markers of secrets absent + no APP_URL-ish http secret patterns beyond fictional)
+          raw = ''
+          try: raw=open(ev/'raw-stdout.jsonl').read()
+          except FileNotFoundError: pass
+          results.append(('agent-exit-nonzero-check', 'INFO', open(ev/'agent-exit-code.txt').read().strip() if (ev/'agent-exit-code.txt').exists() else 'missing'))
+          text='\n'.join(texts_from_jsonl(ev/'raw-stdout.jsonl')) or raw
+          r=extract(text,'real-agent')
+          results.append(r)
+          if r[1]=='PASS':
+              pathlib.Path('evidence/agent-decision.json').write_text(r[2])
+          fixtures={
+           'ok': '<!-- monitoring-decision --> {"decisions":[],"search_error":false} <!-- /monitoring-decision -->',
+           'no-final': 'hello, no decision here',
+           'bad-json': '<!-- monitoring-decision --> {oops} <!-- /monitoring-decision -->',
+           'incomplete': '<!-- monitoring-decision --> {"decisions":[]} <!-- /monitoring-decision -->',
+           'ambiguous-two': '<!-- monitoring-decision --> {"decisions":[],"search_error":false} <!-- /monitoring-decision --> <!-- monitoring-decision --> {"decisions":[],"search_error":false} <!-- /monitoring-decision -->',
+           'unknown-format': 'DECISION: create_issue please',
+          }
+          expected={'ok':'PASS','no-final':'FAIL','bad-json':'FAIL','incomplete':'FAIL','ambiguous-two':'FAIL','unknown-format':'FAIL'}
+          allok=[]
+          for k,v in fixtures.items():
+              rr=extract(v,k); ok = rr[1]==expected[k]; allok.append(ok)
+              results.append((f'negative:{k}', 'MATCH' if ok else 'MISMATCH', rr[1]))
+          with open(ev/'extraction-results.txt','w') as f:
+              for a,b,c in results: f.write(f"{a} | {b} | {c}\n")
+              f.write(f"fixtures-all-match={all(allok)}\n")
+              f.write(f"real-agent={r[1]}\n")
+          print(open(ev/'extraction-results.txt').read())
+          PY
+          echo "checked_sha=$(git rev-parse HEAD)" | tee evidence/sha.txt
+      - name: Secret-guard before upload
+        run: |
+          # raw stdout/stderr удаляются из артефакта: публикуется только после guard-выжимки выше
+          rm -f evidence/raw-stdout.jsonl evidence/raw-stderr.txt
+          if grep -RInE 'APP_URL=|OPENCODE_API_KEY=|sk-[A-Za-z0-9]|ghp_[A-Za-z0-9]' evidence/ ; then echo "SECRET-LIKE FOUND"; exit 1; fi
+          ls -la evidence/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: t0-cli-evidence
+          path: evidence/
+          retention-days: 30
+          if-no-files-found: error
