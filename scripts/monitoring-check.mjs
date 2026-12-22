@@ -7,7 +7,11 @@
 
 import { mkdir, writeFile, appendFile } from "node:fs/promises";
 
-import { maskSecret, problemFingerprint } from "./monitoring-common.mjs";
+import {
+  legacyAliasesFor,
+  maskSecret,
+  problemFingerprint,
+} from "./monitoring-common.mjs";
 
 // Free-tier Render services sleep when idle: the first request pays a cold
 // start (~10-15s). One attempt is not enough — allow 30s per probe and retry
@@ -143,8 +147,13 @@ if (process.env.LOCAL_SMOKE_FAILED === "true") {
     detailKey: "local_smoke_failed",
   });
 }
-for (const prob of problems)
+for (const prob of problems) {
   prob.fingerprint = problemFingerprint(prob, { demo });
+  if (!demo) {
+    const legacy = legacyAliasesFor(prob, { rawUrl });
+    if (legacy.length) prob.legacy_fingerprints = legacy;
+  }
+}
 const publishedProblems = problems.map(
   ({ urlKey: _urlKey, detailKey: _detailKey, ...rest }) => rest,
 );

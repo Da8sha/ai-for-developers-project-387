@@ -28,10 +28,16 @@ export function maskSecret(text, secret) {
   let out = String(text).split(secret).join("<APP_URL>");
   try {
     const u = new URL(secret);
+    const userinfo = u.username
+      ? `${u.username}${u.password ? ":" + u.password : ""}@`
+      : "";
     for (const v of [
       u.toString(),
       u.toString().replace(/\/$/, ""),
       u.origin,
+      userinfo,
+      u.username,
+      u.password ? decodeURIComponent(u.password) : "",
       u.host,
       u.hostname,
     ]) {
@@ -45,4 +51,29 @@ export function maskSecret(text, secret) {
 
 export function fingerprintMarker(fp) {
   return `<!-- monitoring-fingerprint:${fp} -->`;
+}
+
+// Legacy (pre-T1) fingerprint aliases. Old workflow used a single fallback
+// marker "localsmokefailed" for ANY local build/smoke failure, and
+// missing_app_url used urlKey "<unset>" (unset) or the raw invalid value.
+export function legacyAliasesFor(problem, { rawUrl = "" } = {}) {
+  if (
+    problem.code === "local_build_failed" ||
+    problem.code === "local_smoke_failed"
+  ) {
+    return ["localsmokefailed"];
+  }
+  if (problem.code === "missing_app_url") {
+    if ((problem.detail ?? "").includes("not set")) {
+      return [
+        fingerprintFor("missing_app_url", "<unset>", "APP_URL is not set"),
+      ];
+    }
+    if (rawUrl) {
+      return [
+        fingerprintFor("missing_app_url", rawUrl, "APP_URL is not a valid URL"),
+      ];
+    }
+  }
+  return [];
 }

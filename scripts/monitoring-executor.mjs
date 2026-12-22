@@ -56,7 +56,7 @@ export function issueBody(problem, report, { demo = false, runUrl = "" } = {}) {
     "",
     `- Application: <APP_URL>`,
     `- HTTP status: ${problem.httpStatus || "n/a"}`,
-    `- Detail: ${problem.detail ?? ""}`,
+    `- Detail: ${stripMarkerSpoofing(problem.detail ?? "")}`,
     `- Fingerprint: ${problem.fingerprint}`,
     `- Checked SHA: ${report.checked_sha ?? ""}`,
     `- Detected at (UTC): ${report.checked_at ?? ""}`,
@@ -111,6 +111,14 @@ export async function executeDecisions({
       } else if (d.decision === "create_issue") {
         // Deterministic re-check immediately before creation.
         const fresh = await listIssues();
+        const legacyHit = fresh.find((i) =>
+          (problem.legacy_fingerprints ?? []).includes(i.fingerprint),
+        );
+        if (legacyHit) {
+          throw new Error(
+            `contradiction: legacy issue #${legacyHit.number} matches fingerprint alias, refusing duplicate`,
+          );
+        }
         if (fresh.some((i) => i.fingerprint === d.fingerprint)) {
           throw new Error(
             "contradiction: duplicate appeared before create_issue",
@@ -121,7 +129,7 @@ export async function executeDecisions({
             ? `[monitoring-demo] Monitoring: ${problem.code}`
             : `Monitoring: ${problem.code}`,
           issueBody(problem, report, { demo, runUrl }),
-          demo ? ["monitoring", "monitoring-demo"] : ["monitoring"],
+          ["monitoring"],
         );
         writes++;
         results.push({
@@ -161,7 +169,7 @@ export function issueCommentBody(
     "",
     `Monitoring update: ${problem.code} (fingerprint ${problem.fingerprint})`,
     "",
-    `- Detail: ${problem.detail ?? ""}`,
+    `- Detail: ${stripMarkerSpoofing(problem.detail ?? "")}`,
     `- Agent rationale: ${stripMarkerSpoofing(String(decision.rationale ?? "").slice(0, 500))}`,
     ...(runUrl ? [`- Run: ${runUrl}`] : []),
     "",
