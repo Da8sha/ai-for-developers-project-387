@@ -50,6 +50,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
       - name: Create or comment alert issue on failure
+        id: alert
         if: always() && (failure() || steps.external.outputs.status == 'failure')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -99,10 +100,63 @@ jobs:
           if [ -n "$existing" ]; then
             echo "Fingerprint $fp already registered in issue #$existing; commenting instead of creating a duplicate"
             gh issue comment "$existing" --body-file issue-body.md
+            issue_number="$existing"
           else
             echo "New problem fingerprint $fp; creating issue"
-            gh issue create --title "Monitoring: $code" --label monitoring --body-file issue-body.md
+            issue_number="$(gh issue create --title "Monitoring: $code" --label monitoring --body-file issue-body.md | grep -oE '[0-9]+$')"
           fi
+          echo "issue_number=$issue_number" >> "$GITHUB_OUTPUT"
+      - name: Install OpenCode CLI for monitoring analysis
+        if: ${{ always() && steps.alert.outputs.issue_number != '' }}
+        continue-on-error: true
+        run: |
+          npm install --global @opencode/cli@2.5.1
+          opencode --version
+      - name: Hand monitoring result to OpenCode agent for analysis
+        if: ${{ always() && steps.alert.outputs.issue_number != '' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENCODE_CONFIG_CONTENT: '{"permission":{"question":"deny","external_directory":"deny","edit":"deny","read":{"**/.env*":"deny","**/.env.example":"allow"}},"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"},{"action":"read","resource":"**/.env*","effect":"deny"},{"action":"read","resource":"**/.env.example","effect":"allow"}],"tools":{"question":false,"edit":false}}'
+          OPENCODE_DISABLE_AUTOUPDATE: "true"
+          ALERT_ISSUE_NUMBER: ${{ steps.alert.outputs.issue_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPORT_MD: monitoring-output/report.md
+          RESULT_JSON: monitoring-output/result.json
+        run: |
+          cat > /tmp/monitoring-agent-prompt.md <<'PROMPT_EOF'
+          Ты запущен в GitHub Actions мониторинга. Проанализируй результат проверки
+          приложения и опубликуй вывод комментарием в alert-Issue.
+
+          Контекст (значения — через env, не из текста):
+          - номер alert-Issue: см. env ALERT_ISSUE_NUMBER
+          - запуск мониторинга: см. env RUN_URL
+          - отчёт скрипта: см. env REPORT_MD и RESULT_JSON
+
+          Что сделать:
+          1. Прочитай monitoring-output/report.md и monitoring-output/result.json
+             (код проблемы, HTTP-статус, длительности, fingerprint) и тело/комментарии
+             alert-Issue через `gh issue view $ALERT_ISSUE_NUMBER`.
+          2. Если в Issue уже есть комментарий с маркером
+             <!-- monitoring-agent-analysis --> для этого fingerprint — завершись
+             без действий (идемпотентность по rerun того же запуска).
+          3. Опубликуй один комментарий в alert-Issue (`gh issue comment`):
+             маркер <!-- monitoring-agent-analysis -->, затем: что упало
+             (локальный smoke или внешняя проверка), вероятная причина по данным
+             отчёта, что проверить человеку в первую очередь (Render: деплой/сервис
+             по `APP_URL`, холодный старт free-плана, health-check) и рекомендуемое
+             следующее действие. Не выдумывай данные, которых нет в отчёте.
+          4. Запрещено: менять код и любые файлы репозитория, создавать ветки/PR,
+             закрывать или переоткрывать Issue, ставить/снимать метки кроме уже
+             имеющейся у alert-Issue, печатать значения секретов (APP_URL маскируется
+             скриптом — не пытайся его восстановить).
+          PROMPT_EOF
+          opencode run --standalone --auto --archived \
+            --model opencode/deepseek-v4.1-flash \
+            "$(cat /tmp/monitoring-agent-prompt.md)" < /dev/null
       - name: Fail job if a check failed
         if: always() && (failure() || steps.external.outputs.status == 'failure')
         run: |

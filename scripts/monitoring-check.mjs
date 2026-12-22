@@ -8,7 +8,11 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile, appendFile } from "node:fs/promises";
 
-const TIMEOUT_MS = 10_000;
+// Free-tier Render services sleep when idle: the first request pays a cold
+// start (~10-15s). One attempt is not enough — allow 30s per probe and retry
+// unreachable URLs once before reporting app_unreachable.
+const TIMEOUT_MS = 30_000;
+const MAX_ATTEMPTS = 2;
 const OUT_DIR = "monitoring-output";
 const checkedAt = new Date().toISOString();
 const rawUrl = process.env.APP_URL ?? "";
@@ -86,7 +90,24 @@ if (!rawUrl.trim()) {
     });
   }
   if (base) {
-    checks = [await probe(`${base}/`), await probe(`${base}/health`)];
+    // Retry only unreachable probes (status 0: timeout/network, e.g. a cold
+    // start on the free tier); an HTTP response (404/5xx) is a real answer
+    // and is not retried, so the fingerprint stays stable.
+    async function probeWithRetry(url) {
+      let last = await probe(url);
+      for (
+        let attempt = 2;
+        attempt <= MAX_ATTEMPTS && last.status === 0;
+        attempt++
+      ) {
+        last = await probe(url);
+      }
+      return last;
+    }
+    checks = [
+      await probeWithRetry(`${base}/`),
+      await probeWithRetry(`${base}/health`),
+    ];
     for (const c of checks) {
       if (!c.ok) {
         const isHealth = c.url.endsWith("/health");

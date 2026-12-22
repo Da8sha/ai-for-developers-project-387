@@ -1,7 +1,6 @@
 # Календарь звонков (продолжение)
 
-Ссылка на готовое приложение: https://
-dar8sy-ai-for-developers-project-387.onrender.com/
+Ссылка на готовое приложение: https://ai-for-developers-project-387-xgg0.onrender.com/
 
 [![hexlet-check](https://github.com/Da8sha/ai-for-developers-project-387/actions/workflows/hexlet-check.yml/badge.svg)](https://github.com/Da8sha/ai-for-developers-project-387/actions)
 
@@ -12,20 +11,49 @@ dar8sy-ai-for-developers-project-387.onrender.com/
 
 ## Стек
 
-- Разное
+- Frontend: Vite 6 + TypeScript 5.9, vanilla JS (`src/main.ts` → `src/api.ts`,
+  SDK в `src/sdk/`), стили — `src/style.css`.
+- Backend: Node 26 + Express 5 (`server/`), раздача собранного `dist/` и API
+  под `/api/*` (в dev-режиме Vite проксирует `/api` на `localhost:3000`).
+- Контракт API: TypeSpec (`tsp/main.tsp`) → OpenAPI (`tsp-output/`) →
+  клиентский SDK (`src/sdk/`); регенерация — `npm run generate`.
+- Тесты: Vitest (unit + серверные HTTP), Playwright (E2E в `tests/e2e/`).
+- Деплой: Render (Docker, `render.yaml`), проверка после деплоя — `/health`.
 
 ## Установка
 
-<!-- Опишите установку: клонирование, зависимости, переменные окружения -->
+Требуется Node.js 26 (см. `mise.toml`; с mise: `mise install`).
 
 ```bash
 git clone https://github.com/Da8sha/ai-for-developers-project-387.git
 cd ai-for-developers-project-387
+npm ci
 ```
 
 ## Использование
 
-<!-- Добавьте примеры запуска и запись asciinema — именно это смотрит работодатель -->
+Локально (backend на `localhost:3000` + Vite dev на `5173` параллельно):
+
+```bash
+npm run dev:all
+```
+
+Отдельно: `npm run dev` — только frontend; `npm run server` — только backend
+(`tsx server/index.ts`). Продакшн-сборка и превью:
+
+```bash
+npm run build      # tsc --noEmit && vite build → dist/
+npm run preview    # vite preview (или npm start у backend раздаёт dist/)
+```
+
+Проверки качества кода — одной командой (`generate:check` → lint/prettier →
+typecheck → unit/HTTP-тесты → build → Playwright E2E):
+
+```bash
+npm run check:full
+```
+
+Готовое приложение: https://ai-for-developers-project-387-xgg0.onrender.com/
 
 ## GitHub Actions агент (OpenCode)
 
@@ -221,10 +249,19 @@ SHA. Если резерва на текущий коммит ещё нет и �
 1. Локальные: `npm ci` → `npm run build` → `node scripts/smoke-test.mjs`
    (поднимает `vite preview` из собранного `dist/` и ждёт HTTP 200 OK).
 2. Внешние ([`scripts/monitoring-check.mjs`](scripts/monitoring-check.mjs)):
-   `GET {APP_URL}/` и `GET {APP_URL}/health` с тайм-аутом 10 секунд; фиксируются
-   HTTP-код, длительность и описание ошибки. Пустой/невалидный `APP_URL` —
-   отдельная проблема `missing_app_url`; недоступность приложения —
-   `app_unreachable` (код не получен).
+   `GET {APP_URL}/` и `GET {APP_URL}/health` с тайм-аутом 30 секунд; недоступный
+   адрес (статус 0: тайм-аут/сеть, например холодный старт free-плана Render)
+   повторяется один раз перед выводом. Фиксируются HTTP-код, длительность и
+   описание ошибки. Пустой/невалидный `APP_URL` — отдельная проблема
+   `missing_app_url`; недоступность приложения — `app_unreachable`
+   (код не получен). Результат (`report.md`/`result.json`) после создания
+   alert-Issue передаётся агенту OpenCode: шаг «Hand monitoring result to
+   OpenCode agent for analysis» запускает модель (CLI 2.5.1,
+   `opencode/deepseek-v4.1-flash`, инструмент `edit` запрещён) с заданием
+   проанализировать отчёт и опубликовать комментарий с маркером
+   `<!-- monitoring-agent-analysis -->` в той же alert-Issue — код при этом
+   не меняется, Issue не закрывается. Агентный шаг не влияет на исход job:
+   финальный gate по-прежнему завершает запуск с ошибкой при проблеме.
 
 **Где сохраняются отчёты и срок хранения:** каждый запуск загружает артефакт
 `monitoring-<run_id>` (`retention-days: 14`) с файлами `report.md`

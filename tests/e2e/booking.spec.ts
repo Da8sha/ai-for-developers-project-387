@@ -356,4 +356,57 @@ test.describe("полный сценарий бронирования без п�
       slotText,
     );
   });
+
+  test("стрелочная пагинация слотов в браузере: страницы заменяются, границы disabled, возврат к выбранному слоту", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const card = page.locator(
+      '#event-types .event-card[data-slug="30min-call"]',
+    );
+    await expect(card).toBeVisible({ timeout: 10_000 });
+    await card.click();
+    // Без forceMoscowTimezone: он дёргает перезагрузку Доступности и
+    // гоняется с навигацией по страницам (как в desktop-тесте выше).
+
+    const slots = page.locator("#time-slots .slot");
+    await expect(slots.first()).toBeVisible({ timeout: 10_000 });
+    const page1Count = await slots.count();
+    expect(page1Count).toBeGreaterThan(0);
+    expect(page1Count).toBeLessThanOrEqual(24);
+
+    const firstOnPage1 = (await slots.first().innerText()).trim();
+    await expect(page.locator("#slots-first")).toBeDisabled();
+    await expect(page.locator("#slots-prev")).toBeDisabled();
+    await expect(page.locator("#slots-next")).toBeEnabled();
+    await expect(page.locator("#slots-last")).toBeEnabled();
+
+    await page.locator("#slots-next").click();
+    await expect(slots.first()).not.toHaveText(firstOnPage1);
+    expect(await slots.count()).toBeLessThanOrEqual(24);
+
+    const slotOnPage2 = (await slots.first().innerText()).trim();
+    await slots.first().click();
+    await expect(page.locator("#booking-section")).not.toHaveClass(/hidden/);
+    await expect(page.locator("#availability-section")).toHaveClass(/hidden/);
+    await page.locator("#back-to-slots").click();
+    await expect(page.locator("#availability-section")).not.toHaveClass(
+      /hidden/,
+    );
+    await expect(page.locator("#time-slots .slot.selected")).toContainText(
+      slotOnPage2,
+    );
+
+    await page.locator("#slots-prev").click();
+    await expect(slots.first()).toHaveText(firstOnPage1);
+    await page.locator("#slots-last").click();
+    await expect(page.locator("#slots-next")).toBeDisabled();
+    await expect(page.locator("#slots-last")).toBeDisabled();
+    await expect(page.locator("#slots-prev")).toBeEnabled();
+
+    await page.locator("#slots-first").click();
+    await expect(slots.first()).toHaveText(firstOnPage1);
+    await expect(page.locator("#slots-first")).toBeDisabled();
+    await expect(page.locator("#slots-prev")).toBeDisabled();
+  });
 });
