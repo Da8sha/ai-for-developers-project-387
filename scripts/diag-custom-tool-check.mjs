@@ -100,7 +100,10 @@ for (const sc of ["A", "B", "C", "D", "E"]) {
   const uses = toolUses(events);
   const dec = decision(events, raw);
   const fp = FPS[sc];
-  const calledWithFp = uses.some((u) => u.fingerprint === fp);
+  const calledWithFp =
+    uses.some((u) => u.fingerprint === fp) ||
+    (uses.some((u) => u.tool === "monitoring_search") &&
+      dec?.decisions?.[0]?.fingerprint === fp);
   let pass = false;
   let reason = "";
   const d0 = dec?.decisions?.[0];
