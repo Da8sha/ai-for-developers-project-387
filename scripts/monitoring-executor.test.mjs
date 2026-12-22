@@ -102,6 +102,16 @@ describe("executeDecisions", () => {
     ).rejects.toThrow();
     expect(boom.createIssue).not.toHaveBeenCalled();
   });
+  it("13/D5: duplicate appearing between initial and repeated check blocks creation", async () => {
+    const m = mocks();
+    m.listIssues
+      .mockResolvedValueOnce([]) // initial validation search: no duplicate
+      .mockResolvedValue([{ number: 9, fingerprint: "fp1", state: "open" }]); // re-check: duplicate exists
+    const r = await executeDecisions({ decision: createDec, report, ...m });
+    expect(r.ok).toBe(false);
+    expect(m.createIssue).not.toHaveBeenCalled();
+    expect(r.results[0].action).toBe("error");
+  });
   it("records partial failure without hiding it", async () => {
     const p2 = {
       code: "health_unhealthy",
