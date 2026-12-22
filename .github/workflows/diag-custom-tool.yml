@@ -61,7 +61,6 @@ jobs:
       - name: Check scenarios and build sanitized evidence
         env:
           CHECKED_SHA: ${{ github.sha }}
-        env:
           OPENCODE_CONFIG_CONTENT: '{"permission":{"question":"deny","external_directory":"deny","edit":"deny","read":{"**/.env*":"deny","**/.env.example":"allow"}},"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"},{"action":"read","resource":"**/.env*","effect":"deny"},{"action":"bash","resource":"*","effect":"deny"}],"tools":{"question":false,"edit":false,"bash":false,"monitoring_search":true}}'
         run: |
           set -o pipefail
