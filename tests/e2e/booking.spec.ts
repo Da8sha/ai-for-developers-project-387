@@ -474,7 +474,9 @@ test.describe("полный сценарий бронирования без п�
     expect(geometry.inside, JSON.stringify(geometry)).toBe(true);
     expect(geometry.overlapped, JSON.stringify(geometry)).toEqual([]);
     await page.screenshot({ path: "test-results/nearest-mobile.png" });
-    await page.locator("#slots-nearest").click();
+    // активация пробелом (Space) на узком экране
+    await page.locator("#slots-nearest").focus();
+    await page.keyboard.press("Space");
     await expect(slots.first()).toHaveText(firstOnPage1);
   });
 });
