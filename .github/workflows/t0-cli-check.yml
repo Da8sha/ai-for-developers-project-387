@@ -5,6 +5,9 @@ name: t0-cli-check
 
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/t0-cli-251-check]
+    paths: [".github/workflows/t0-cli-check.yml"]
 
 permissions:
   contents: read
