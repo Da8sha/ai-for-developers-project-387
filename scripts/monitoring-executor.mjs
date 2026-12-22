@@ -9,6 +9,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 
 import { fingerprintMarker, maskSecret } from "./monitoring-common.mjs";
+import { scanText, stripMarkerSpoofing } from "./secret-guard.mjs";
 import { validateDecision } from "./validate-agent-decision.mjs";
 
 const execFileP = promisify(execFile);
@@ -161,7 +162,7 @@ export function issueCommentBody(
     `Monitoring update: ${problem.code} (fingerprint ${problem.fingerprint})`,
     "",
     `- Detail: ${problem.detail ?? ""}`,
-    `- Agent rationale: ${String(decision.rationale ?? "").slice(0, 500)}`,
+    `- Agent rationale: ${stripMarkerSpoofing(String(decision.rationale ?? "").slice(0, 500))}`,
     ...(runUrl ? [`- Run: ${runUrl}`] : []),
     "",
   ].join("\n");
@@ -199,6 +200,10 @@ if (process.argv[1]?.endsWith("monitoring-executor.mjs")) {
       runUrl: process.env.RUN_URL ?? "",
       listIssues: () => listOpenIssues(ghRunner, repo),
       createIssue: async (title, body, labels) => {
+        if (scanText(safe(body)))
+          throw new Error(
+            "secret-guard: tainted issue body, refusing to create",
+          );
         const out = await ghRunner([
           "issue",
           "create",
@@ -214,6 +219,10 @@ if (process.argv[1]?.endsWith("monitoring-executor.mjs")) {
         return { number: m ? Number(m[1]) : null, url };
       },
       commentIssue: async (number, body) => {
+        if (scanText(safe(body)))
+          throw new Error(
+            "secret-guard: tainted comment body, refusing to comment",
+          );
         await ghRunner([
           "issue",
           "comment",
