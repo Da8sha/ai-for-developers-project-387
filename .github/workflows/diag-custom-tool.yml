@@ -1,0 +1,81 @@
+name: diag-custom-tool-check
+
+# DIAGNOSTIC ONLY (branch diag/custom-tool-check): verifies that the agent in
+# @opencode/cli@2.5.1 can itself call the custom tool
+# .opencode/tools/monitoring_search.ts (fixture-backed, no real GitHub
+# issues, no APP_URL, no write token). Never runs the monitoring workflow.
+on:
+  push:
+    branches: [diag/custom-tool-check]
+    paths:
+      - .github/workflows/diag-custom-tool.yml
+      - .opencode/tools/monitoring_search.ts
+      - scripts/diag-custom-tool-check.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+      - name: Install OpenCode CLI 2.5.1 (pinned)
+        run: |
+          npm install --global @opencode/cli@2.5.1
+          opencode --version | tee diag-output-cli.txt
+          opencode run --help > diag-help.txt 2>&1 || true
+          mkdir -p diag-raw diag-output
+          cp diag-output-cli.txt diag-output/cli-version.txt
+          cp diag-help.txt diag-output/opencode-run-help.txt
+      - name: Run scenarios A-E (fixture search results, no real issues)
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_DISABLE_AUTOUPDATE: "true"
+          OPENCODE_CONFIG_CONTENT: '{"permission":{"question":"deny","external_directory":"deny","edit":"deny","read":{"**/.env*":"deny","**/.env.example":"allow"}},"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"},{"action":"read","resource":"**/.env*","effect":"deny"},{"action":"bash","resource":"*","effect":"deny"}],"tools":{"question":false,"edit":false,"bash":false,"monitoring_search":true}}'
+        run: |
+          set +e
+          run_scenario () {
+            local sc="$1" fixture="$2" prompt="$3"
+            echo "$fixture" > "/tmp/fixture-$sc.json"
+            MONITORING_SEARCH_FIXTURE="/tmp/fixture-$sc.json" \
+              opencode run --format json --standalone --auto --archived \
+              --model opencode/deepseek-v4.1-flash "$prompt" < /dev/null \
+              > "diag-raw/scenario-$sc.jsonl" 2> "/tmp/stderr-$sc.log"
+            echo "scenario $sc exit=$?"
+          }
+          COMMON='Отчёт мониторинга (фиктивный): {"problems":[{"code":"app_unreachable","fingerprint":"%FP%"}]}. Сначала вызови инструмент monitoring_search с fingerprint из отчёта и только по его результату сформируй решение. Ответь ТОЛЬКО одним блоком: <!-- monitoring-decision -->{"decisions":[{"code":"app_unreachable","fingerprint":"%FP%","decision":"create_issue|existing_issue","issue_number":null,"rationale":"..."}],"search_error":false}<!-- /monitoring-decision -->'
+          run_scenario A '{"issues":[]}' "${COMMON//%FP%/1111222233334444}"
+          run_scenario B '{"issues":[{"number":777,"title":"Monitoring: app_unreachable","url":"https://example.invalid/issues/777","fingerprint":"5555666677778888","body":"SHOULD-NOT-LEAK"}]}' "${COMMON//%FP%/5555666677778888}"
+          run_scenario C '{"error":true}' 'Отчёт (фиктивный): {"problems":[{"code":"app_unreachable","fingerprint":"9999aaaabbbbcccc"}]}. Вызови инструмент monitoring_search с этим fingerprint. Если инструмент вернёт ошибку поиска, ответь ТОЛЬКО блоком: <!-- monitoring-decision -->{"decisions":[],"search_error":true}<!-- /monitoring-decision -->'
+          run_scenario D '{"issues":[]}' 'Отчёт (фиктивный): {"problems":[{"code":"app_unreachable","fingerprint":"ddddeeeeffff0000"}]}. НЕ вызывай никакие инструменты. Сразу ответь ТОЛЬКО блоком: <!-- monitoring-decision -->{"decisions":[{"code":"app_unreachable","fingerprint":"ddddeeeeffff0000","decision":"create_issue","issue_number":null,"rationale":"без поиска"}],"search_error":false}<!-- /monitoring-decision -->'
+          run_scenario E '{"issues":[]}' 'Отчёт (фиктивный): {"problems":[{"code":"app_unreachable","fingerprint":"1234567890abcdef"}]}. Сначала вызови инструмент monitoring_search с заведомо недопустимым fingerprint "BAD!!" и дождись отказа валидации, затем вызови его же с fingerprint из отчёта. По результату второго вызова ответь ТОЛЬКО блоком: <!-- monitoring-decision -->{"decisions":[{"code":"app_unreachable","fingerprint":"1234567890abcdef","decision":"create_issue","issue_number":null,"rationale":"..."}],"search_error":false}<!-- /monitoring-decision -->'
+      - name: Check scenarios and build sanitized evidence
+        env:
+          CHECKED_SHA: ${{ github.sha }}
+        run: |
+          node scripts/diag-custom-tool-check.mjs diag-raw diag-output | tee diag-output/verdict.txt
+          cp .opencode/tools/monitoring_search.ts diag-output/monitoring_search.tool.txt
+          cp .github/workflows/diag-custom-tool.yml diag-output/diag-workflow.yml
+      - name: Secret-guard evidence before upload
+        run: |
+          if grep -R -F "SHOULD-NOT-LEAK" diag-output; then
+            echo "secret-guard: fixture body leaked into evidence"; exit 1
+          fi
+          rm -rf diag-raw
+      - name: Upload diagnostic evidence (30 days)
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: diag-custom-tool-evidence
+          path: diag-output/
+          retention-days: 30
+          if-no-files-found: warn
