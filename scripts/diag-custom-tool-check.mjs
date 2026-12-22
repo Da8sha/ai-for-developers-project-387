@@ -140,6 +140,7 @@ for (const sc of ["A", "B", "C", "D", "E"]) {
     const badRejected =
       !!bad &&
       (bad.hasError ||
+        bad.outputHasError ||
         bad.status === "error" ||
         /validation|invalid|regex|must be/i.test(JSON.stringify(bad)));
     const goodAfter = calledWithFp && d0?.decision === "create_issue";
