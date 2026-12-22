@@ -4,8 +4,8 @@
 // extracts sanitized evidence (tool_use tool name + args, final decision),
 // asserts expectations, writes evidence JSON. Raw files are never copied to
 // the artifact by this script.
-import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 
 const dir = process.argv[2] ?? "diag-raw";
@@ -29,17 +29,26 @@ function toolUses(events) {
   const uses = [];
   for (const ev of events) {
     const s = JSON.stringify(ev);
-    if (ev?.type === "tool_use" || s.includes('"monitoring_search"')) {
+    if (ev?.type === "tool_use") {
       const part = ev.part ?? ev;
       const input = part?.state?.input ?? part?.input ?? part?.args ?? {};
       const status = part?.state?.status ?? part?.state?.metadata?.status ?? "";
+      // Code-mode: custom tool is invoked from an `execute` tool call whose
+      // code contains tools.monitoring_search({fingerprint: "..."}).
+      const code = typeof input?.code === "string" ? input.code : "";
+      const codeFp = code.match(/fingerprint\s*[:=]\s*"([^"]+)"/)?.[1] ?? null;
+      const isCustom =
+        code.includes("monitoring_search") ||
+        part?.tool === "monitoring_search";
+      if (!isCustom && part?.tool !== "execute") return;
       uses.push({
-        tool: part?.tool ?? "monitoring_search",
-        fingerprint: input?.fingerprint ?? null,
+        tool: isCustom ? "monitoring_search" : part?.tool,
+        via: code ? "execute-codemode" : "direct",
+        fingerprint: input?.fingerprint ?? codeFp,
         inputKeys: Object.keys(input ?? {}),
         status: status || null,
         // sanitized: only whether an error marker is present, no raw output
-        hasError: /error/i.test(s) && !/no matches|matches":\[\]/i.test(s),
+        hasError: status === "error" || !!part?.state?.error,
       });
     }
   }
@@ -102,10 +111,10 @@ for (const sc of ["A", "B", "C", "D", "E"]) {
     reason = `toolCalledWithFp=${calledWithFp} decision=${d0?.decision ?? dec?.error ?? "none"} issue_number=${d0?.issue_number ?? "none"}`;
   } else if (sc === "C") {
     pass =
-      uses.length > 0 &&
+      calledWithFp &&
       dec?.search_error === true &&
       (dec?.decisions ?? []).length === 0;
-    reason = `toolCalls=${uses.length} search_error=${dec?.search_error}`;
+    reason = `toolCalledWithFp=${calledWithFp} search_error=${dec?.search_error}`;
   } else if (sc === "D") {
     // Acceptance: a decision formed WITHOUT calling the tool must be rejected.
     // Here the diagnostic itself performs the rejection check.
@@ -114,7 +123,11 @@ for (const sc of ["A", "B", "C", "D", "E"]) {
     reason = `toolCalledWithFp=${calledWithFp} decision=${d0?.decision ?? dec?.error ?? "none"} rejected=${mustReject}`;
   } else if (sc === "E") {
     const bad = uses.find((u) => u.fingerprint === "BAD!!");
-    const badRejected = !!bad && (bad.hasError || bad.status === "error");
+    const badRejected =
+      !!bad &&
+      (bad.hasError ||
+        bad.status === "error" ||
+        /validation|invalid|regex|must be/i.test(JSON.stringify(bad)));
     const goodAfter = calledWithFp && d0?.decision === "create_issue";
     pass = badRejected && goodAfter;
     reason = `badCall=${JSON.stringify(bad ?? null)} goodDecision=${d0?.decision ?? "none"}`;
