@@ -682,6 +682,7 @@ describe("Главная страница", () => {
     expect(document.activeElement).toBe(nearest);
 
     nearest.click();
+    expect(document.activeElement).toBe(renderedSlots()[0]);
     expect(renderedSlots().length).toBe(24);
     expect(renderedSlots()[0]?.textContent).toBe(page1First);
     expect(nearest.disabled).toBe(true);

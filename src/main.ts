@@ -695,7 +695,13 @@ function initHeroActions(): void {
   });
 
   el.slotsFirst?.addEventListener("click", () => goToSlotPage(0));
-  el.slotsNearest?.addEventListener("click", () => goToSlotPage(0));
+  el.slotsNearest?.addEventListener("click", () => {
+    const wasFirstPage = currentPage === 0;
+    goToSlotPage(0);
+    // кнопка на первой странице станет disabled — не теряем фокус клавиатуры
+    if (!wasFirstPage)
+      el.timeSlots.querySelector<HTMLElement>(".slot")?.focus();
+  });
   el.slotsPrev?.addEventListener("click", () => goToSlotPage(currentPage - 1));
   el.slotsNext?.addEventListener("click", () => goToSlotPage(currentPage + 1));
   el.slotsLast?.addEventListener("click", () =>

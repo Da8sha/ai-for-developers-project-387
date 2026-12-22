@@ -419,6 +419,7 @@ test.describe("полный сценарий бронирования без п�
     await expect(nearest).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(slots.first()).toHaveText(firstOnPage1);
+    await expect(slots.first()).toBeFocused();
     await expect(nearest).toBeDisabled();
     await expect(page.locator("#slots-first")).toBeDisabled();
     await expect(page.locator("#slots-prev")).toBeDisabled();
@@ -457,7 +458,9 @@ test.describe("полный сценарий бронирования без п�
           b &&
           container &&
           b.left >= container.left - 1 &&
-          b.right <= container.right + 1,
+          b.right <= container.right + 1 &&
+          b.top >= container.top - 1 &&
+          b.bottom <= container.bottom + 1,
       );
       const entries = Object.entries(named).filter(
         (e): e is [string, NonNullable<ReturnType<typeof box>>] => !!e[1],
@@ -478,5 +481,6 @@ test.describe("полный сценарий бронирования без п�
     await page.locator("#slots-nearest").focus();
     await page.keyboard.press("Space");
     await expect(slots.first()).toHaveText(firstOnPage1);
+    await expect(slots.first()).toBeFocused();
   });
 });
