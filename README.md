@@ -22,7 +22,23 @@
 
 ## Установка
 
-Требуется Node.js 26 (см. `mise.toml`; с mise: `mise install`).
+### Версии инструментов
+
+| Инструмент | Версия                                 | Зачем                                              |
+| ---------- | -------------------------------------- | -------------------------------------------------- |
+| Node.js    | **26** (см. `mise.toml`, `Dockerfile`) | runtime backend и все npm-скрипты                  |
+| npm        | идёт в комплекте с Node.js 26          | установка зависимостей и запуск скриптов           |
+| Git        | любая актуальная                       | клонирование репозитория                           |
+| mise       | необязательно                          | если установлен — подхватит Node 26 из `mise.toml` |
+
+Проверка версий после установки Node:
+
+```bash
+node --version   # должно показать v26.x
+npm --version
+```
+
+### Установка зависимостей
 
 ```bash
 git clone https://github.com/Da8sha/ai-for-developers-project-387.git
@@ -30,30 +46,78 @@ cd ai-for-developers-project-387
 npm ci
 ```
 
+С `mise`: `mise install` (поставит Node 26 из `mise.toml`), дальше — как выше.
+
+### Переменные окружения
+
+Локально файл `.env` **не требуется**, секретов для запуска нет (данные
+приложения хранятся в памяти backend и сбрасываются при его перезапуске).
+Доступные переменные:
+
+| Переменная | По умолчанию     | Что значит                                                                                 |
+| ---------- | ---------------- | ------------------------------------------------------------------------------------------ |
+| `PORT`     | backend — `3000` | порт backend; Vite dev слушает `PORT` или `5173`, preview — `PORT` или `4173` (если занят) |
+| `NODE_ENV` | —                | в Docker-образе выставлен в `production`; локально задавать не нужно                       |
+
+Шаблон для справки: [`.env.example`](.env.example) — скопируйте в `.env`
+только если хотите переопределить `PORT`.
+
 ## Использование
 
-Локально (backend на `localhost:3000` + Vite dev на `5173` параллельно):
+### Локальный запуск (backend + frontend)
+
+В двух терминалах из корня проекта:
+
+```bash
+# Терминал 1 — backend (API) на http://localhost:3000
+npm run server
+
+# Терминал 2 — frontend (Vite dev) на http://localhost:5173
+npm run dev
+```
+
+Одной командой (оба процесса параллельно, `concurrently`):
 
 ```bash
 npm run dev:all
 ```
 
-Отдельно: `npm run dev` — только frontend; `npm run server` — только backend
-(`tsx server/index.ts`). Продакшн-сборка и превью:
+**Адрес приложения локально: http://localhost:5173** — открыть в браузере.
+Vite сам проксирует запросы `/api/*` на backend (`http://localhost:3000`,
+см. `vite.config.ts`). Проверка, что backend жив: `http://localhost:3000/health`
+→ `{"status":"ok"}`.
+
+### Продакшн-сборка
 
 ```bash
-npm run build      # tsc --noEmit && vite build → dist/
-npm run preview    # vite preview (или npm start у backend раздаёт dist/)
+npm run build          # frontend → dist/
+npm run build:server   # backend → dist/server/
+node dist/server/server/index.js   # раздаёт и API, и frontend на http://localhost:3000
 ```
 
-Проверки качества кода — одной командой (`generate:check` → lint/prettier →
-typecheck → unit/HTTP-тесты → build → Playwright E2E):
+Только предпросмотр собранного frontend (без backend, порт 4173):
 
 ```bash
-npm run check:full
+npm run preview        # http://127.0.0.1:4173
 ```
 
-Готовое приложение: https://ai-for-developers-project-387-xgg0.onrender.com/
+### Запуск тестов
+
+```bash
+npm run test           # Vitest: unit-тесты src/ + серверные HTTP-тесты
+npm run test:e2e       # Playwright E2E (нужен свежий npm run build; первый раз: npx playwright install chromium)
+npm run smoke          # сборка + проверка, что preview отвечает 200
+npm run check:full     # полный набор: генерация → lint/prettier → typecheck → тесты → build → E2E
+```
+
+### Готовое приложение (публичный стенд)
+
+https://ai-for-developers-project-387-xgg0.onrender.com/
+
+Стенд развёрнут на Render (free-план, `render.yaml`, автодеплой из `main`).
+**Первая загрузка после простоя может занять до ~15 секунд** — сервис
+«засыпает» и просыпается при первом запросе; это нормально, подождите и
+обновите страницу. Проверка живости: `GET /health` → `{"status":"ok"}`.
 
 ## GitHub Actions агент (OpenCode)
 
