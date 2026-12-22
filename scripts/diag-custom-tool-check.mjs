@@ -49,6 +49,12 @@ function toolUses(events) {
         status: status || null,
         // sanitized: only whether an error marker is present, no raw output
         hasError: status === "error" || !!part?.state?.error,
+        outputHasMatch: /"matches":\[\{/.test(
+          JSON.stringify(part?.state?.output ?? ""),
+        ),
+        outputHasError: /search_error|validation_error|Unknown tool/.test(
+          JSON.stringify(part?.state?.output ?? part?.state?.error ?? ""),
+        ),
       });
     }
   }
@@ -105,6 +111,7 @@ for (const sc of ["A", "B", "C", "D", "E"]) {
   } else if (sc === "B") {
     pass =
       calledWithFp &&
+      uses.some((u) => u.fingerprint === fp && u.outputHasMatch) &&
       d0?.decision === "existing_issue" &&
       d0?.issue_number === 777 &&
       d0?.fingerprint === fp;
