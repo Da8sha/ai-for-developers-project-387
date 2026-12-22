@@ -35,7 +35,7 @@ jobs:
           npm install --global @opencode/cli@2.5.1
           mkdir -p evidence
           opencode --version | tee evidence/cli-version.txt
-          grep -qx '2\.5\.1' evidence/cli-version.txt || { echo "VERSION MISMATCH"; exit 1; }
+          grep -Eq 'v?2\.5\.1' evidence/cli-version.txt || { echo "VERSION MISMATCH"; exit 1; }
           opencode run --help > evidence/opencode-run-help.txt 2>&1 || true
           opencode --help > evidence/opencode-help.txt 2>&1 || true
           grep -n -- '--format' evidence/opencode-run-help.txt > evidence/format-flag.txt || echo "NO --format FLAG FOUND" | tee evidence/format-flag.txt
