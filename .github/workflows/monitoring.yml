@@ -60,13 +60,18 @@ jobs:
           LOCAL_BUILD_FAILED: ${{ steps.build.outcome == 'failure' && 'true' || 'false' }}
           LOCAL_SMOKE_FAILED: ${{ steps.smoke.outcome == 'failure' && 'true' || 'false' }}
         run: node scripts/monitoring-check.mjs
-      - name: Read-only issue search facts for the agent
-        id: search
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: node scripts/monitoring-search.mjs monitoring-output/known-issues.json
+      - name: Prepare trusted search journal (per-run key, allowed fingerprints)
+        id: journal_key
+        if: ${{ steps.check.outputs.status == 'failure' }}
+        run: |
+          mkdir -p monitoring-output
+          : > monitoring-output/search-journal.jsonl
+          echo "key=$(openssl rand -hex 32)" >> "$GITHUB_OUTPUT"
+      - name: Allowed fingerprints from report
+        id: allowed_fps
+        if: ${{ steps.check.outputs.status == 'failure' }}
+        run: |
+          echo "fps=$(jq -r '[.problems[].fingerprint] | join(",")' monitoring-output/result.json)" >> "$GITHUB_OUTPUT"
       - name: Install OpenCode CLI 2.5.1
         id: cli
         if: ${{ steps.check.outputs.status == 'failure' }}
@@ -81,29 +86,40 @@ jobs:
         timeout-minutes: 15
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          OPENCODE_CONFIG_CONTENT: '{"permission":{"question":"deny","external_directory":"deny","edit":"deny","read":{"**/.env*":"deny","**/.env.example":"allow"}},"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"},{"action":"read","resource":"**/.env*","effect":"deny"},{"action":"read","resource":"**/.env.example","effect":"allow"},{"action":"bash","resource":"gh*","effect":"deny"}],"tools":{"question":false,"edit":false,"bash":false}}'
+          OPENCODE_CONFIG_CONTENT: '{"permission":{"question":"deny","external_directory":"deny","edit":"deny","read":{"**/.env*":"deny","**/.env.example":"allow"}},"permissions":[{"action":"question","resource":"*","effect":"deny"},{"action":"external_directory","resource":"*","effect":"deny"},{"action":"edit","resource":"*","effect":"deny"},{"action":"read","resource":"**/.env*","effect":"deny"},{"action":"read","resource":"**/.env.example","effect":"allow"},{"action":"bash","resource":"gh*","effect":"deny"}],"tools":{"question":false,"edit":false,"bash":false,"grep":false,"glob":false}}'
           OPENCODE_DISABLE_AUTOUPDATE: "true"
-          SEARCH_STATUS: ${{ steps.search.outcome }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          MONITORING_JOURNAL_KEY: ${{ steps.journal_key.outputs.key }}
+          MONITORING_ALLOWED_FPS: ${{ steps.allowed_fps.outputs.fps }}
+          MONITORING_SEARCH_JOURNAL: ${{ github.workspace }}/monitoring-output/search-journal.jsonl
         run: |
           cat > /tmp/monitoring-agent-prompt.md <<'PROMPT_EOF'
           Ты запущен в GitHub Actions мониторинга и НИЧЕГО не пишешь в Issues.
-          Прочитай monitoring-output/report.md, monitoring-output/result.json и
-          monitoring-output/known-issues.json (обезличенные метаданные открытых
-          Issue: number/title/url/fingerprint). SEARCH_STATUS вне текста — env.
-          Если SEARCH_STATUS != "success" — верни только маркерный блок с
-          {"decisions":[],"search_error":true}.
-          Иначе для КАЖДОЙ проблемы из result.json сформируй решение:
-          create_issue (issue_number=null), если нет открытой Issue с этим
-          fingerprint в known-issues.json; existing_issue с её номером, если есть.
-          Если проблем нет — decisions: [] и search_error=false.
+          Прочитай monitoring-output/report.md и monitoring-output/result.json.
+          Для КАЖДОЙ проблемы из result.json сначала вызови через execute
+          (code mode): return await tools.monitoring.search({fingerprint:"<fingerprint проблемы>"});
+          Инструмент ищет открытые Issue только в этом репозитории и вернёт
+          только number/url/fingerprint совпадений (без заголовков и тел).
+          Если инструмент вернул ошибку — это search_error: верни только
+          {"decisions":[],"search_error":true} в маркерном блоке ниже.
+          Иначе для каждой проблемы сформируй решение: existing_issue с номером
+          найденной Issue, если совпадение есть; create_issue (issue_number=null),
+          если совпадений нет. Если совпадений несколько — выбирай существующую
+          Issue, не создавай дубликат. Если проблем нет: decisions: [] и
+          search_error=false (поиск не требуется).
           Ответь ТОЛЬКО одним блоком:
           <!-- monitoring-decision -->
           {"decisions":[{"code":"...","fingerprint":"...","decision":"create_issue|existing_issue","issue_number":null,"rationale":"..."}],"search_error":false}
           <!-- /monitoring-decision -->
-          Запрещено: любые gh-команды, запись файлов, секреты (APP_URL не передаётся).
+          Запрещено: любые shell/gh-команды, запись файлов, секреты (APP_URL не передаётся).
           PROMPT_EOF
+          set +e
           opencode run --format json --model opencode/deepseek-v4.1-flash \
-            "$(cat /tmp/monitoring-agent-prompt.md)" < /dev/null > /tmp/agent-raw.jsonl 2> /tmp/agent-stderr.log || echo "agent-exit=$?" >> "$GITHUB_OUTPUT"
+            "$(cat /tmp/monitoring-agent-prompt.md)" < /dev/null > /tmp/agent-raw.jsonl 2> /tmp/agent-stderr.log
+          ec=$?
+          echo "$ec" > monitoring-output/agent-exit.txt
+          echo "agent-exit=$ec" >> "$GITHUB_OUTPUT"
           cp /tmp/agent-raw.jsonl monitoring-output/agent-raw.jsonl
       - name: Extract and secret-guard the decision (raw stdout never published)
         id: agent_final
@@ -113,6 +129,7 @@ jobs:
           APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
           CHECK_STATUS: ${{ steps.check.outputs.status }}
           AGENT_OUTCOME: ${{ steps.agent.outcome }}
+          MONITORING_JOURNAL_KEY: ${{ steps.journal_key.outputs.key }}
         run: |
           status=success
           if [ "$CHECK_STATUS" = "failure" ]; then
@@ -124,18 +141,27 @@ jobs:
               cp monitoring-output/agent-error.log monitoring-output/agent-error.log 2>/dev/null || true
               [ -f monitoring-output/agent-decision.json ] || echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
             fi
-            rm -f monitoring-output/agent-raw.jsonl
           else
             echo '{"decisions":[],"search_error":false}' > monitoring-output/agent-decision.json
+            echo "0" > monitoring-output/agent-exit.txt
             : > monitoring-output/agent-output.txt
           fi
-          # secret-guard before artifact upload: a tainted file is not published
-          for f in monitoring-output/report.md monitoring-output/result.json monitoring-output/agent-decision.json monitoring-output/agent-output.txt monitoring-output/agent-error.log monitoring-output/known-issues.json; do
-            [ -f "$f" ] || continue
-            if [ -n "$APP_URL" ] && grep -Fq "$APP_URL" "$f"; then
-              echo "secret-guard: $f contains APP_URL; refusing to publish"; rm -f "$f"; status=error
+          # D2/D3: trusted journal must prove a successful search for EVERY
+          # problem, corroborated by raw tool_use events, and the decision
+          # must match the factual search results. Nonzero agent exit fails.
+          if [ "$CHECK_STATUS" = "failure" ]; then
+            if ! node scripts/verify-search-journal.mjs monitoring-output/search-journal.jsonl monitoring-output/result.json monitoring-output/agent-decision.json monitoring-output/agent-exit.txt monitoring-output/agent-raw.jsonl > monitoring-output/verify-result.json 2>&1; then
+              echo "search-evidence verification failed"
+              status=error
+              echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
             fi
-          done
+          fi
+          rm -f monitoring-output/agent-raw.jsonl
+          # D4: testable secret-guard over every publishable artifact.
+          if ! node scripts/secret-guard.mjs monitoring-output/report.md monitoring-output/result.json monitoring-output/agent-decision.json monitoring-output/agent-output.txt monitoring-output/agent-error.log monitoring-output/search-journal.jsonl monitoring-output/verify-result.json; then
+            echo "secret-guard: tainted evidence refused"
+            status=error
+          fi
           echo "agent_status=$status" >> "$GITHUB_OUTPUT"
           echo "app_status=${CHECK_STATUS:-success}" >> "$GITHUB_OUTPUT"
       - name: Upload analysis artifacts (30 days)
@@ -206,15 +232,15 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
       - name: Final gate from independent statuses
         env:
           APP_STATUS: ${{ needs.analyze.outputs.app_status }}
           AGENT_STATUS: ${{ needs.analyze.outputs.agent_status }}
           EXECUTE_STATUS: ${{ needs.execute.outputs.execute_status }}
-        run: |
-          echo "app_status=${APP_STATUS:-unknown} agent_status=${AGENT_STATUS:-unknown} execute_status=${EXECUTE_STATUS:-unknown}"
-          if [ "${APP_STATUS:-}" != "success" ] || [ "${AGENT_STATUS:-}" != "success" ] || [ "${EXECUTE_STATUS:-}" != "success" ]; then
-            echo "Monitoring gate failed"
-            exit 1
-          fi
-          echo "Monitoring gate passed (healthy: no_action, no issue created)"
+        run: node scripts/final-gate.mjs
