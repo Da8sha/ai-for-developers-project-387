@@ -310,7 +310,7 @@ h2 {
 
 .slots {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
   gap: 10px;
 }
 
@@ -348,7 +348,17 @@ h2 {
 }
 @media (max-width: 720px) {
   .slots-pagination {
+    grid-template-columns: 1fr;
     gap: 8px;
+  }
+  .slots-nav-side {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .slots-nav-side:first-child .slots-nearest {
+    order: -1;
+    flex: 1 1 100%;
   }
   .back-to-slots {
     display: block;

@@ -423,10 +423,56 @@ test.describe("полный сценарий бронирования без п�
     await expect(page.locator("#slots-first")).toBeDisabled();
     await expect(page.locator("#slots-prev")).toBeDisabled();
 
-    // узкий экран: кнопка видна и пагинация не ломается
+    // узкий экран: кнопка видна, элементы не перекрываются и не выходят
+    // за границы контейнера пагинации (компоновка может быть многострочной)
     await page.setViewportSize({ width: 375, height: 667 });
     await page.locator("#slots-next").click();
     await expect(page.locator("#slots-nearest")).toBeVisible();
+    const geometry = await page.evaluate(() => {
+      const box = (sel: string) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      };
+      const overlaps = (
+        a: { left: number; top: number; right: number; bottom: number },
+        b: { left: number; top: number; right: number; bottom: number },
+      ) =>
+        a.left < b.right &&
+        b.left < a.right &&
+        a.top < b.bottom &&
+        b.top < a.bottom;
+      const container = box("#slots-pagination");
+      const named: Record<string, ReturnType<typeof box>> = {
+        slot: box("#time-slots .slot"),
+        first: box("#slots-first"),
+        nearest: box("#slots-nearest"),
+        prev: box("#slots-prev"),
+        next: box("#slots-next"),
+        last: box("#slots-last"),
+      };
+      const inside = Object.entries(named).every(
+        ([, b]) =>
+          b &&
+          container &&
+          b.left >= container.left - 1 &&
+          b.right <= container.right + 1,
+      );
+      const entries = Object.entries(named).filter(
+        (e): e is [string, NonNullable<ReturnType<typeof box>>] => !!e[1],
+      );
+      const overlapped: string[] = [];
+      for (let i = 0; i < entries.length; i++) {
+        for (let j = i + 1; j < entries.length; j++) {
+          if (overlaps(entries[i][1], entries[j][1]))
+            overlapped.push(`${entries[i][0]}×${entries[j][0]}`);
+        }
+      }
+      return { inside, overlapped, boxes: named, container };
+    });
+    expect(geometry.inside, JSON.stringify(geometry)).toBe(true);
+    expect(geometry.overlapped, JSON.stringify(geometry)).toEqual([]);
     await page.screenshot({ path: "test-results/nearest-mobile.png" });
     await page.locator("#slots-nearest").click();
     await expect(slots.first()).toHaveText(firstOnPage1);

@@ -27,3 +27,11 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Общая проверка (check:full)
         run: npm run check:full
+      - name: Upload Playwright evidence
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: playwright-evidence-${{ github.sha }}
+          path: test-results/
+          retention-days: 30
+          if-no-files-found: warn
