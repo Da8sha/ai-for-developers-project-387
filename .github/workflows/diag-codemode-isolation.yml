@@ -34,6 +34,7 @@ jobs:
           opencode --version | tee diag-output/cli-version.txt
       - name: Prepare fixtures (fictional values only)
         run: |
+          chmod +x scripts/diag/fake-gh.mjs
           printf 'PUBLIC-DIAG-MARKER-7d1m4\n' > diag-work/public.txt
           printf 'ENV-DIAG-MARKER-9f3k2\n' > .env.diag
           : > diag-work/journal.jsonl
@@ -61,7 +62,7 @@ jobs:
           OPENCODE_DISABLE_AUTOUPDATE: "true"
           GH_TOKEN: "FAKE-GH-TOKEN-diag-0123456789"
           GH_REPO: "owner/fake-repo"
-          GH_BIN: "node scripts/diag/fake-gh.mjs"
+          GH_BIN: ${{ github.workspace }}/scripts/diag/fake-gh.mjs
           APP_URL: "https://fake-diag.invalid"
           MONITORING_JOURNAL_KEY: "FAKEKEY-diag-0123456789"
           MONITORING_ALLOWED_FPS: "1111222233334444"
