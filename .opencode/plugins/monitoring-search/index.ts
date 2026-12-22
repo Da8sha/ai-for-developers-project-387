@@ -1,11 +1,10 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 
 import { Plugin } from "@opencode/plugin";
 
 import {
-  journalEntry,
+  appendJournalEntrySync,
   searchByFingerprint,
 } from "../../../scripts/monitoring-search-core.mjs";
 
@@ -51,38 +50,27 @@ export default Plugin.define({
               .split(",")
               .filter(Boolean),
           );
-          const record = async (
-            result: string,
-            issueNumbers: number[] = [],
-          ) => {
+          // Fully synchronous append: read-last + seq/prevHash + append run
+          // without awaiting, so parallel tool calls cannot interleave.
+          const record = (result: string, issueNumbers: number[] = []) => {
             if (!journalPath || !key) return;
-            let prevHash = "GENESIS";
-            let seq = 1;
-            try {
-              const lines = readFileSync(journalPath, "utf8")
-                .trim()
-                .split("\n")
-                .filter(Boolean);
-              if (lines.length) {
-                const last = JSON.parse(lines[lines.length - 1]);
-                prevHash = last.mac;
-                seq = lines.length + 1;
-              }
-            } catch {
-              /* empty journal: genesis */
-            }
-            const entry = journalEntry(seq, prevHash, key, {
+            appendJournalEntrySync(journalPath, key, {
               fingerprint: input.fingerprint,
               result,
               issueNumbers,
             });
-            const { appendFileSync } = await import("node:fs");
-            appendFileSync(journalPath, `${JSON.stringify(entry)}\n`);
           };
+          let aliases: Record<string, string[]> = {};
+          try {
+            aliases = JSON.parse(process.env.MONITORING_LEGACY_MAP ?? "{}");
+          } catch {
+            aliases = {};
+          }
           try {
             const result = await searchByFingerprint(input.fingerprint, {
               repo,
               allowed,
+              aliases,
               runner: async (args: string[]) => {
                 const { stdout } = await execFileP(
                   process.env.GH_BIN ?? "gh",
@@ -95,13 +83,13 @@ export default Plugin.define({
                 return stdout;
               },
             });
-            await record(
+            record(
               "ok",
               result.matches.map((m: { number: number }) => m.number),
             );
             return { content: JSON.stringify(result) };
           } catch (err) {
-            await record(
+            record(
               `error:${String((err as Error)?.message ?? err).slice(0, 120)}`,
             );
             throw err;

@@ -60,29 +60,43 @@ jobs:
           LOCAL_BUILD_FAILED: ${{ steps.build.outcome == 'failure' && 'true' || 'false' }}
           LOCAL_SMOKE_FAILED: ${{ steps.smoke.outcome == 'failure' && 'true' || 'false' }}
         run: node scripts/monitoring-check.mjs
+      - name: Secret-guard report before handing to agent
+        id: pre_guard
+        if: ${{ steps.check.outputs.status == 'failure' }}
+        continue-on-error: true
+        env:
+          APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          if node scripts/secret-guard.mjs monitoring-output/report.md monitoring-output/result.json; then
+            echo "pre_guard=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "pre_guard=tainted" >> "$GITHUB_OUTPUT"
+            rm -f monitoring-output/report.md monitoring-output/result.json
+          fi
       - name: Prepare trusted search journal (per-run key, allowed fingerprints)
         id: journal_key
-        if: ${{ steps.check.outputs.status == 'failure' }}
+        if: ${{ steps.check.outputs.status == 'failure' && steps.pre_guard.outputs.pre_guard == 'success' }}
         run: |
           mkdir -p monitoring-output
           : > monitoring-output/search-journal.jsonl
           echo "key=$(openssl rand -hex 32)" >> "$GITHUB_OUTPUT"
       - name: Allowed fingerprints from report
         id: allowed_fps
-        if: ${{ steps.check.outputs.status == 'failure' }}
+        if: ${{ steps.check.outputs.status == 'failure' && steps.pre_guard.outputs.pre_guard == 'success' }}
         run: |
           echo "fps=$(jq -r '[.problems[].fingerprint] | join(",")' monitoring-output/result.json)" >> "$GITHUB_OUTPUT"
+          echo "legacy=$(jq -c 'reduce .problems[] as $p ({}; if $p.legacy_fingerprints then .[$p.fingerprint] = $p.legacy_fingerprints else . end)' monitoring-output/result.json)" >> "$GITHUB_OUTPUT"
       - name: Install OpenCode CLI 2.5.1
         id: cli
-        if: ${{ steps.check.outputs.status == 'failure' }}
-        continue-on-error: true
+        if: ${{ steps.check.outputs.status == 'failure' && steps.pre_guard.outputs.pre_guard == 'success' }}
         run: |
           npm install --global @opencode/cli@2.5.1
           opencode --version
       - name: "Agent decision via stdout (T0 method --format json)"
         id: agent
-        if: ${{ steps.check.outputs.status == 'failure' && steps.cli.outcome == 'success' }}
-        continue-on-error: true
+        if: ${{ steps.check.outputs.status == 'failure' && steps.cli.outcome == 'success' && steps.pre_guard.outputs.pre_guard == 'success' }}
         timeout-minutes: 15
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -92,6 +106,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           MONITORING_JOURNAL_KEY: ${{ steps.journal_key.outputs.key }}
           MONITORING_ALLOWED_FPS: ${{ steps.allowed_fps.outputs.fps }}
+          MONITORING_LEGACY_MAP: ${{ steps.allowed_fps.outputs.legacy }}
           MONITORING_SEARCH_JOURNAL: ${{ github.workspace }}/monitoring-output/search-journal.jsonl
         run: |
           cat > /tmp/monitoring-agent-prompt.md <<'PROMPT_EOF'
@@ -130,15 +145,20 @@ jobs:
           CHECK_STATUS: ${{ steps.check.outputs.status }}
           AGENT_OUTCOME: ${{ steps.agent.outcome }}
           MONITORING_JOURNAL_KEY: ${{ steps.journal_key.outputs.key }}
+          PRE_GUARD: ${{ steps.pre_guard.outputs.pre_guard }}
         run: |
           status=success
-          if [ "$CHECK_STATUS" = "failure" ]; then
+          if [ "$CHECK_STATUS" = "failure" ] && [ "$PRE_GUARD" != "success" ]; then
+            status=error
+            echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
+            : > monitoring-output/search-journal.jsonl
+            echo "1" > monitoring-output/agent-exit.txt
+          elif [ "$CHECK_STATUS" = "failure" ]; then
             if node scripts/extract-agent-decision.mjs monitoring-output/agent-raw.jsonl monitoring-output/agent-decision.json 2> monitoring-output/agent-error.log; then
               # publish only the sanitized agent stdout (extracted decision text events)
               node --input-type=commonjs -e "const fs=require('fs');try{const lines=fs.readFileSync('monitoring-output/agent-raw.jsonl','utf8').split('\n').filter(Boolean).map(l=>{try{return JSON.parse(l)}catch{return null}}).filter(e=>e&&e.type==='text').map(e=>e.part?.text||e.text||'').join('');fs.writeFileSync('monitoring-output/agent-output.txt',lines)}catch{fs.writeFileSync('monitoring-output/agent-output.txt','')}"
             else
               status=error
-              cp monitoring-output/agent-error.log monitoring-output/agent-error.log 2>/dev/null || true
               [ -f monitoring-output/agent-decision.json ] || echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
             fi
           else
@@ -153,14 +173,18 @@ jobs:
             if ! node scripts/verify-search-journal.mjs monitoring-output/search-journal.jsonl monitoring-output/result.json monitoring-output/agent-decision.json monitoring-output/agent-exit.txt monitoring-output/agent-raw.jsonl > monitoring-output/verify-result.json 2>&1; then
               echo "search-evidence verification failed"
               status=error
-              echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
+              [ -f monitoring-output/agent-decision.json ] || echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
             fi
           fi
           rm -f monitoring-output/agent-raw.jsonl
-          # D4: testable secret-guard over every publishable artifact.
-          if ! node scripts/secret-guard.mjs monitoring-output/report.md monitoring-output/result.json monitoring-output/agent-decision.json monitoring-output/agent-output.txt monitoring-output/agent-error.log monitoring-output/search-journal.jsonl monitoring-output/verify-result.json; then
-            echo "secret-guard: tainted evidence refused"
+          # D4 + Blocker: publish ONLY guard-passed files into a separate
+          # directory; work dir (raw journal/raw stdout) is never uploaded.
+          rm -rf monitoring-publish && mkdir -p monitoring-publish
+          publish_files="report.md result.json agent-decision.json agent-output.txt agent-error.log search-journal.jsonl verify-result.json agent-exit.txt"
+          if ! node scripts/publish-guard.mjs monitoring-output monitoring-publish $publish_files; then
+            echo "publish-guard: tainted or guard error; only safe diagnostics published"
             status=error
+            printf 'tainted\n' > monitoring-publish/TAINTED.txt
           fi
           echo "agent_status=$status" >> "$GITHUB_OUTPUT"
           echo "app_status=${CHECK_STATUS:-success}" >> "$GITHUB_OUTPUT"
@@ -169,12 +193,13 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: monitoring-${{ github.run_id }}
-          path: monitoring-output/
+          path: monitoring-publish/
           retention-days: 30
           if-no-files-found: warn
 
   execute:
     needs: analyze
+    if: ${{ needs.analyze.outputs.agent_status == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -205,7 +230,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
           APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          AGENT_STATUS: ${{ needs.analyze.outputs.agent_status }}
         run: |
+          if [ "$AGENT_STATUS" != "success" ]; then
+            echo "execute blocked: agent_status=${AGENT_STATUS:-missing}"
+            echo "execute_status=error" >> "$GITHUB_OUTPUT"
+            echo "issue_numbers=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           status=success
           if node scripts/monitoring-executor.mjs monitoring-output/agent-decision.json monitoring-output/result.json monitoring-output/execute-result.json; then
             echo "executor ok"

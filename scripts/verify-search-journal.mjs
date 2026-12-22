@@ -14,6 +14,7 @@ export function verifySearchEvidence({
   report,
   decision,
   agentExit,
+  agentOutcome = "",
   key,
   rawText = "",
 }) {
@@ -42,7 +43,26 @@ export function verifySearchEvidence({
     if (problems.length && calls === 0)
       errors.push("no tool_use evidence in raw agent output");
   }
-  if (agentExit !== 0) errors.push(`agent exit code ${agentExit}`);
+  if (
+    typeof agentExit !== "number" ||
+    Number.isNaN(agentExit) ||
+    agentExit !== 0
+  ) {
+    errors.push(`agent exit code invalid/nonzero: ${String(agentExit)}`);
+  }
+  if (problems.length > 0 && agentOutcome !== "success") {
+    errors.push(
+      `agent step outcome not success: ${JSON.stringify(agentOutcome)}`,
+    );
+  }
+  if (
+    decision?.search_error === true &&
+    problems.length > 0 &&
+    errEntries.length === 0 &&
+    okEntries.length > 0
+  ) {
+    errors.push("search_error=true contradicts successful journal searches");
+  }
   // Decision must match factual search results.
   if (problems.length === 0) {
     if (
@@ -106,6 +126,7 @@ if (process.argv[1]?.endsWith("verify-search-journal.mjs")) {
       decision,
       agentExit,
       key: process.env.MONITORING_JOURNAL_KEY ?? "",
+      agentOutcome: process.env.AGENT_OUTCOME ?? "",
       rawText,
     });
     console.log(JSON.stringify(result));
