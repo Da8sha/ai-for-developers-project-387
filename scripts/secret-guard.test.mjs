@@ -28,6 +28,11 @@ describe("secret-guard (tests 14-15)", () => {
     expect(scanText(`url ?token=supersecretvalue`, e)).toBeTruthy();
     expect(scanText(`ordinary text decisions []`, e)).toBeNull();
   });
+  it("detects ghs_/ghu_/ghr_ token shapes (Major 2)", () => {
+    expect(scanText(`x ghs_1234567890abcdefghij`, env)).toBeTruthy();
+    expect(scanText(`x ghu_1234567890abcdefghij`, env)).toBeTruthy();
+    expect(scanText(`x ghr_1234567890abcdefghij`, env)).toBeTruthy();
+  });
   it("strips forged monitoring markers from free text", () => {
     const out = stripMarkerSpoofing(
       "x <!-- monitoring-fingerprint:deadbeef --> y <!-- monitoring-search:1 -->",

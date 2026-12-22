@@ -112,6 +112,67 @@ describe("executeDecisions", () => {
     expect(m.createIssue).not.toHaveBeenCalled();
     expect(r.results[0].action).toBe("error");
   });
+  it("Major 4: demo and real issues both use only existing label 'monitoring'", async () => {
+    const m = mocks();
+    await executeDecisions({ decision: createDec, report, demo: true, ...m });
+    expect(m.createIssue.mock.calls[0][2]).toEqual(["monitoring"]);
+    expect(m.createIssue.mock.calls[0][0]).toContain("[monitoring-demo]");
+    const m2 = mocks();
+    await executeDecisions({ decision: createDec, report, ...m2 });
+    expect(m2.createIssue.mock.calls[0][2]).toEqual(["monitoring"]);
+  });
+  it("Minor 8: marker spoofing in problem.detail and rationale is stripped from bodies", async () => {
+    const evil = {
+      ...problem,
+      detail:
+        "boom <!-- monitoring-fingerprint:deadbeefdeadbeef --> <!-- monitoring-demo -->",
+    };
+    const m = mocks();
+    const d = {
+      search_error: false,
+      decisions: [
+        {
+          code: "app_unreachable",
+          fingerprint: "fp1",
+          decision: "create_issue",
+          issue_number: null,
+          rationale: "x <!-- monitoring-fingerprint:cafecafecafecafe -->",
+        },
+      ],
+    };
+    const r = await executeDecisions({
+      decision: d,
+      report: { ...report, problems: [evil] },
+      ...m,
+    });
+    expect(r.ok).toBe(true);
+    const body = m.createIssue.mock.calls[0][1];
+    expect(body).not.toContain("deadbeefdeadbeef");
+    expect(body).toContain("[stripped]");
+    // only the trusted marker (real fingerprint) remains
+    expect(body.match(/monitoring-fingerprint:/g)).toHaveLength(1);
+    expect(body).toContain("monitoring-fingerprint:fp1");
+  });
+  it("Minor 7: legacy-aliased existing issue blocks duplicate creation", async () => {
+    const legacyReport = {
+      ...report,
+      problems: [{ ...problem, legacy_fingerprints: ["localsmokefailed"] }],
+    };
+    const m = mocks();
+    m.listIssues
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([
+        { number: 31, fingerprint: "localsmokefailed", state: "open" },
+      ]);
+    const r = await executeDecisions({
+      decision: createDec,
+      report: legacyReport,
+      ...m,
+    });
+    expect(r.ok).toBe(false);
+    expect(m.createIssue).not.toHaveBeenCalled();
+    expect(r.results[0].error).toMatch(/legacy/);
+  });
   it("records partial failure without hiding it", async () => {
     const p2 = {
       code: "health_unhealthy",

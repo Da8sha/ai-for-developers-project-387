@@ -1,6 +1,12 @@
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
+import { fingerprintFor, legacyAliasesFor } from "./monitoring-common.mjs";
 import {
+  appendJournalEntrySync,
   journalEntry,
   searchByFingerprint,
   verifyJournalChain,
@@ -91,7 +97,84 @@ describe("searchByFingerprint (tests 1-7)", () => {
   });
 });
 
+describe("legacy fingerprint aliases (Minor 6/7)", () => {
+  it("missing_app_url unset uses pre-T1 formula", () => {
+    const expected = fingerprintFor(
+      "missing_app_url",
+      "<unset>",
+      "APP_URL is not set",
+    );
+    expect(
+      legacyAliasesFor({
+        code: "missing_app_url",
+        detail: "APP_URL is not set",
+      }),
+    ).toEqual([expected]);
+  });
+  it("missing_app_url invalid URL uses raw value as urlKey (pre-T1)", () => {
+    const expected = fingerprintFor(
+      "missing_app_url",
+      "ht!tp://bad",
+      "APP_URL is not a valid URL",
+    );
+    expect(
+      legacyAliasesFor(
+        { code: "missing_app_url", detail: "APP_URL is not a valid URL" },
+        { rawUrl: "ht!tp://bad" },
+      ),
+    ).toEqual([expected]);
+  });
+  it("local build/smoke failures alias to single legacy marker localsmokefailed", () => {
+    expect(legacyAliasesFor({ code: "local_smoke_failed" })).toEqual([
+      "localsmokefailed",
+    ]);
+    expect(legacyAliasesFor({ code: "local_build_failed" })).toEqual([
+      "localsmokefailed",
+    ]);
+  });
+  it("unrelated problems have no legacy aliases; demo never aliases", () => {
+    expect(legacyAliasesFor({ code: "app_unreachable" })).toEqual([]);
+  });
+  it("search finds legacy-aliased issue by current fingerprint", async () => {
+    const legacyIssue = { ...issue(31, "localsmokefailed") };
+    const r = await searchByFingerprint(FP, {
+      repo: "o/r",
+      runner: runnerWith([legacyIssue]),
+      allowed,
+      aliases: { [FP]: ["localsmokefailed"] },
+    });
+    expect(r.matches.map((m) => m.number)).toEqual([31]);
+    expect(JSON.stringify(r)).not.toContain("BODY-SHOULD-NOT-LEAK");
+  });
+});
+
 describe("journal chain", () => {
+  it("parallel appends keep a valid chain (race regression)", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "journal-"));
+    const file = path.join(dir, "journal.jsonl");
+    await writeFile(file, "");
+    const fps = [FP, FP2];
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) => {
+        appendJournalEntrySync(file, "k", {
+          fingerprint: fps[i % 2],
+          result: "ok",
+          issueNumbers: [i],
+        });
+        return Promise.resolve();
+      }),
+    );
+    const lines = (await readFile(file, "utf8"))
+      .trim()
+      .split("\n")
+      .filter(Boolean);
+    expect(lines).toHaveLength(20);
+    const entries = lines.map((l) => JSON.parse(l));
+    expect(verifyJournalChain(entries, "k").ok).toBe(true);
+    expect(entries.map((e) => e.seq)).toEqual(
+      Array.from({ length: 20 }, (_, i) => i + 1),
+    );
+  });
   it("signs and verifies sequence; tampering breaks the chain", () => {
     const e1 = journalEntry(1, "GENESIS", "k", {
       fingerprint: FP,

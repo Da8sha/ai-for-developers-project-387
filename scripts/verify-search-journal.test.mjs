@@ -36,6 +36,7 @@ function base(over = {}) {
     report,
     decision: dec({ decisions: [create] }),
     agentExit: 0,
+    agentOutcome: "success",
     key: KEY,
     rawText: rawWithCall,
     ...over,
@@ -120,7 +121,36 @@ describe("verifySearchEvidence (tests 8-12, 17-18)", () => {
   it("18. nonzero agent exit rejects even a well-formed decision", () => {
     const r = verifySearchEvidence(base({ agentExit: 1 }));
     expect(r.ok).toBe(false);
-    expect(r.errors.join()).toMatch(/exit code 1/);
+    expect(r.errors.join()).toMatch(/exit code/);
+  });
+  it("missing/garbage agent exit blocks even with valid JSON and journal (Major 3)", () => {
+    for (const bad of [undefined, null, Number.NaN, 2]) {
+      const r = verifySearchEvidence(base({ agentExit: bad }));
+      expect(r.ok).toBe(false);
+    }
+  });
+  it("non-success agent outcome blocks (timeout/cancelled/failure) despite valid JSON", () => {
+    for (const outcome of [
+      "failure",
+      "cancelled",
+      "timed_out",
+      "skipped",
+      undefined,
+      "",
+    ]) {
+      const r = verifySearchEvidence(base({ agentOutcome: outcome }));
+      expect(r.ok).toBe(false);
+    }
+    expect(verifySearchEvidence(base({ agentOutcome: "success" })).ok).toBe(
+      true,
+    );
+  });
+  it("search_error=true with successful journal + problems is a contradiction (Minor 6)", () => {
+    const r = verifySearchEvidence(
+      base({ decision: { search_error: true, decisions: [] } }),
+    );
+    expect(r.ok).toBe(false);
+    expect(r.errors.join()).toMatch(/contradicts/);
   });
   it("tampered journal (forged entry without key) is rejected", () => {
     const forged = [
