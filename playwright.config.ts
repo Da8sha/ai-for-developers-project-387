@@ -12,9 +12,14 @@ export default defineConfig({
   workers: 1,
   fullyParallel: true,
   retries: 0,
+  reporter: [["list"], ["json", { outputFile: "test-results/results.json" }]],
   use: {
     baseURL: `http://127.0.0.1:${e2ePort}`,
-    trace: "on-first-retry",
+    // Доказательства для проверяющего: трейс и видео каждого теста
+    // попадают в test-results/ и публикуются как GitHub Actions artifact.
+    trace: "on",
+    video: "on",
+    screenshot: "only-on-failure",
   },
   // Backend раздаёт собранный dist/ и /api с одного origin.
   // Playwright ждёт именно /health, поэтому тесты не стартуют раньше готовности.

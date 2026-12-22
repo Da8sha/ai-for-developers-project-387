@@ -144,6 +144,7 @@ test.describe("полный сценарий бронирования без п�
 
     const booking = await bookAsGuest(page, et, guest);
     expect(booking.eventTypeId).toBe(et.id);
+    await page.screenshot({ path: "test-results/main-booking-done.png" });
 
     // владелец открывает список бронирований на той же странице
     await page.locator("#owner-cta").click();
@@ -161,6 +162,7 @@ test.describe("полный сценарий бронирования без п�
     await expect(bookingCard).toContainText("Europe/Moscow");
     await expect(bookingCard).toContainText("confirmed");
     await expect(bookingCard).toContainText(et.id);
+    await page.screenshot({ path: "test-results/main-owner-list.png" });
   });
 
   test("конфликт двух гостей: второй получает 409, бронирование одно", async ({
@@ -389,6 +391,10 @@ test.describe("полный сценарий бронирования без п�
     await slots.first().click();
     await expect(page.locator("#booking-section")).not.toHaveClass(/hidden/);
     await expect(page.locator("#availability-section")).toHaveClass(/hidden/);
+    await page.screenshot({
+      path: "test-results/neighbor-booking-form.png",
+      fullPage: true,
+    });
     await page.locator("#back-to-slots").click();
     await expect(page.locator("#availability-section")).not.toHaveClass(
       /hidden/,
@@ -396,6 +402,10 @@ test.describe("полный сценарий бронирования без п�
     await expect(page.locator("#time-slots .slot.selected")).toContainText(
       slotOnPage2,
     );
+    await page.screenshot({
+      path: "test-results/neighbor-back-to-page.png",
+      fullPage: true,
+    });
 
     await page.locator("#slots-prev").click();
     await expect(slots.first()).toHaveText(firstOnPage1);
@@ -408,5 +418,91 @@ test.describe("полный сценарий бронирования без п�
     await expect(slots.first()).toHaveText(firstOnPage1);
     await expect(page.locator("#slots-first")).toBeDisabled();
     await expect(page.locator("#slots-prev")).toBeDisabled();
+
+    // кнопка «К ближайшим слотам»: возврат с последней страницы клавиатурой
+    await page.locator("#slots-last").click();
+    await expect(slots.first()).not.toHaveText(firstOnPage1);
+    await page.screenshot({
+      path: "test-results/main-last-page.png",
+      fullPage: true,
+    });
+    const nearest = page.locator("#slots-nearest");
+    await expect(nearest).toBeEnabled();
+    await expect(nearest).toHaveAttribute("aria-label", "К ближайшим слотам");
+    await nearest.focus();
+    await expect(nearest).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(slots.first()).toHaveText(firstOnPage1);
+    await expect(slots.first()).toBeFocused();
+    await page.screenshot({
+      path: "test-results/main-back-to-first.png",
+      fullPage: true,
+    });
+    await expect(nearest).toBeDisabled();
+    await expect(page.locator("#slots-first")).toBeDisabled();
+    await expect(page.locator("#slots-prev")).toBeDisabled();
+
+    // узкий экран: кнопка видна, элементы не перекрываются и не выходят
+    // за границы контейнера пагинации (компоновка может быть многострочной)
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.locator("#slots-next").click();
+    await expect(page.locator("#slots-nearest")).toBeVisible();
+    const geometry = await page.evaluate(() => {
+      const box = (sel: string) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      };
+      const overlaps = (
+        a: { left: number; top: number; right: number; bottom: number },
+        b: { left: number; top: number; right: number; bottom: number },
+      ) =>
+        a.left < b.right &&
+        b.left < a.right &&
+        a.top < b.bottom &&
+        b.top < a.bottom;
+      const container = box("#slots-pagination");
+      const named: Record<string, ReturnType<typeof box>> = {
+        slot: box("#time-slots .slot"),
+        first: box("#slots-first"),
+        nearest: box("#slots-nearest"),
+        prev: box("#slots-prev"),
+        next: box("#slots-next"),
+        last: box("#slots-last"),
+      };
+      const inside = Object.entries(named).every(
+        ([, b]) =>
+          b &&
+          container &&
+          b.left >= container.left - 1 &&
+          b.right <= container.right + 1 &&
+          b.top >= container.top - 1 &&
+          b.bottom <= container.bottom + 1,
+      );
+      const entries = Object.entries(named).filter(
+        (e): e is [string, NonNullable<ReturnType<typeof box>>] => !!e[1],
+      );
+      const overlapped: string[] = [];
+      for (let i = 0; i < entries.length; i++) {
+        for (let j = i + 1; j < entries.length; j++) {
+          if (overlaps(entries[i][1], entries[j][1]))
+            overlapped.push(`${entries[i][0]}×${entries[j][0]}`);
+        }
+      }
+      return { inside, overlapped, boxes: named, container };
+    });
+    expect(geometry.inside, JSON.stringify(geometry)).toBe(true);
+    expect(geometry.overlapped, JSON.stringify(geometry)).toEqual([]);
+    await page.screenshot({ path: "test-results/nearest-mobile.png" });
+    // активация пробелом (Space) на узком экране
+    await page.locator("#slots-nearest").focus();
+    await page.keyboard.press("Space");
+    await expect(slots.first()).toHaveText(firstOnPage1);
+    await expect(slots.first()).toBeFocused();
+    await page.screenshot({
+      path: "test-results/mobile-after-space.png",
+      fullPage: true,
+    });
   });
 });
