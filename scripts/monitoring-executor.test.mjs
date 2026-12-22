@@ -173,6 +173,75 @@ describe("executeDecisions", () => {
     expect(m.createIssue).not.toHaveBeenCalled();
     expect(r.results[0].error).toMatch(/legacy/);
   });
+  it("Major 1: existing_issue via legacy alias comments instead of creating", async () => {
+    const legacyReport = {
+      ...report,
+      problems: [{ ...problem, legacy_fingerprints: ["localsmokefailed"] }],
+    };
+    const m = mocks({
+      issues: [{ number: 31, fingerprint: "localsmokefailed", state: "open" }],
+    });
+    const d = {
+      search_error: false,
+      decisions: [
+        {
+          code: "app_unreachable",
+          fingerprint: "fp1",
+          decision: "existing_issue",
+          issue_number: 31,
+          rationale: "",
+        },
+      ],
+    };
+    const r = await executeDecisions({
+      decision: d,
+      report: legacyReport,
+      ...m,
+    });
+    expect(r.ok).toBe(true);
+    expect(m.commentIssue).toHaveBeenCalledWith(31, expect.any(String));
+    expect(m.createIssue).not.toHaveBeenCalled();
+  });
+  it("Major 1: shared localsmokefailed alias across build+smoke is ambiguous -> no writes", async () => {
+    const pBuild = {
+      code: "local_build_failed",
+      fingerprint: "fpb",
+      legacy_fingerprints: ["localsmokefailed"],
+    };
+    const pSmoke = {
+      code: "local_smoke_failed",
+      fingerprint: "fps",
+      legacy_fingerprints: ["localsmokefailed"],
+    };
+    const rep = { ...report, problems: [pBuild, pSmoke] };
+    const m = mocks({
+      issues: [{ number: 31, fingerprint: "localsmokefailed", state: "open" }],
+    });
+    const d = {
+      search_error: false,
+      decisions: [
+        {
+          code: "local_build_failed",
+          fingerprint: "fpb",
+          decision: "existing_issue",
+          issue_number: 31,
+          rationale: "",
+        },
+        {
+          code: "local_smoke_failed",
+          fingerprint: "fps",
+          decision: "existing_issue",
+          issue_number: 31,
+          rationale: "",
+        },
+      ],
+    };
+    const r = await executeDecisions({ decision: d, report: rep, ...m });
+    expect(r.ok).toBe(false);
+    expect(m.commentIssue).not.toHaveBeenCalled();
+    expect(m.createIssue).not.toHaveBeenCalled();
+    expect(r.results.map((x) => x.error ?? "").join()).toMatch(/ambiguous/);
+  });
   it("records partial failure without hiding it", async () => {
     const p2 = {
       code: "health_unhealthy",

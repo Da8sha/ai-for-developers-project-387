@@ -1,3 +1,8 @@
+import { spawnSync } from "node:child_process";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { journalEntry } from "./monitoring-search-core.mjs";
@@ -164,5 +169,55 @@ describe("verifySearchEvidence (tests 8-12, 17-18)", () => {
       },
     ];
     expect(verifySearchEvidence(base({ journal: forged })).ok).toBe(false);
+  });
+});
+
+describe("verify-search-journal CLI (4.2: real entry point)", () => {
+  async function setupCli({ exitContent } = {}) {
+    const dir = await mkdtemp(path.join(tmpdir(), "verify-cli-"));
+    const e1 = ok(1, "GENESIS", FP);
+    await writeFile(path.join(dir, "journal.jsonl"), `${JSON.stringify(e1)}\n`);
+    await writeFile(path.join(dir, "result.json"), JSON.stringify(report));
+    await writeFile(
+      path.join(dir, "decision.json"),
+      JSON.stringify(dec({ decisions: [create] })),
+    );
+    if (exitContent !== undefined) {
+      await writeFile(path.join(dir, "agent-exit.txt"), exitContent);
+    }
+    return dir;
+  }
+  function runCli(dir) {
+    return spawnSync(
+      process.execPath,
+      [
+        "scripts/verify-search-journal.mjs",
+        path.join(dir, "journal.jsonl"),
+        path.join(dir, "result.json"),
+        path.join(dir, "decision.json"),
+        path.join(dir, "agent-exit.txt"),
+      ],
+      {
+        env: {
+          ...process.env,
+          MONITORING_JOURNAL_KEY: KEY,
+          AGENT_OUTCOME: "success",
+        },
+        encoding: "utf8",
+      },
+    );
+  }
+  it("valid exit file passes CLI", async () => {
+    const dir = await setupCli({ exitContent: "0\n" });
+    expect(runCli(dir).status).toBe(0);
+  });
+  it.each([
+    ["missing", undefined],
+    ["empty", ""],
+    ["garbage", "not-a-number"],
+    ["nonzero", "3"],
+  ])("exit file %s fails CLI despite valid JSON", async (_label, content) => {
+    const dir = await setupCli({ exitContent: content });
+    expect(runCli(dir).status).toBe(1);
   });
 });

@@ -111,18 +111,28 @@ describe("legacy fingerprint aliases (Minor 6/7)", () => {
       }),
     ).toEqual([expected]);
   });
-  it("missing_app_url invalid URL uses raw value as urlKey (pre-T1)", () => {
-    const expected = fingerprintFor(
-      "missing_app_url",
-      "ht!tp://bad",
-      "APP_URL is not a valid URL",
-    );
+  it("missing_app_url invalid URL: pre-T1 formula with <APP_URL> (hardcoded hash)", () => {
+    // sha256("missing_app_url|<APP_URL>|APP_URL is not a valid URL")[:16]
     expect(
       legacyAliasesFor(
         { code: "missing_app_url", detail: "APP_URL is not a valid URL" },
         { rawUrl: "ht!tp://bad" },
       ),
-    ).toEqual([expected]);
+    ).toEqual(["a6056f28fc1cd35d"]);
+  });
+  it("demo fingerprint never equals a legacy alias", async () => {
+    const demoProblem = {
+      code: "local_smoke_failed",
+      fingerprint: "d".repeat(16),
+    };
+    const aliases = legacyAliasesFor(demoProblem);
+    expect(aliases).not.toContain("d".repeat(16));
+    const r = await searchByFingerprint("d".repeat(16), {
+      repo: "o/r",
+      runner: runnerWith([issue(31, "localsmokefailed")]),
+      allowed: new Set(["d".repeat(16)]),
+    });
+    expect(r.matches).toEqual([]);
   });
   it("local build/smoke failures alias to single legacy marker localsmokefailed", () => {
     expect(legacyAliasesFor({ code: "local_smoke_failed" })).toEqual([

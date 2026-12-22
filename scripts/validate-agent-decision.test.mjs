@@ -115,6 +115,85 @@ describe("validateDecision", () => {
       ).ok,
     ).toBe(false);
   });
+  it("Major 1: existing_issue via legacy alias is accepted; foreign alias rejected", () => {
+    const legacyProblem = {
+      code: "local_smoke_failed",
+      fingerprint: "fp1",
+      legacy_fingerprints: ["localsmokefailed"],
+    };
+    const rep = report([legacyProblem]);
+    const existing = dec({
+      decisions: [
+        {
+          code: "local_smoke_failed",
+          fingerprint: "fp1",
+          decision: "existing_issue",
+          issue_number: 31,
+          rationale: "",
+        },
+      ],
+    });
+    expect(
+      validateDecision(existing, rep, [
+        { number: 31, fingerprint: "localsmokefailed", state: "open" },
+      ]).ok,
+    ).toBe(true);
+    // closed legacy issue does not count
+    expect(
+      validateDecision(existing, rep, [
+        { number: 31, fingerprint: "localsmokefailed", state: "closed" },
+      ]).ok,
+    ).toBe(false);
+    // create_issue forbidden when legacy issue exists
+    const create = dec({
+      decisions: [
+        {
+          code: "local_smoke_failed",
+          fingerprint: "fp1",
+          decision: "create_issue",
+          issue_number: null,
+          rationale: "",
+        },
+      ],
+    });
+    expect(
+      validateDecision(create, rep, [
+        { number: 31, fingerprint: "localsmokefailed", state: "open" },
+      ]).ok,
+    ).toBe(false);
+    // alias belonging to a different problem is foreign here
+    const other = report([
+      legacyProblem,
+      {
+        code: "app_unreachable",
+        fingerprint: "fp2",
+        legacy_fingerprints: ["otheralias"],
+      },
+    ]);
+    const both = dec({
+      decisions: [
+        {
+          code: "local_smoke_failed",
+          fingerprint: "fp1",
+          decision: "create_issue",
+          issue_number: null,
+          rationale: "",
+        },
+        {
+          code: "app_unreachable",
+          fingerprint: "fp2",
+          decision: "existing_issue",
+          issue_number: 31,
+          rationale: "",
+        },
+      ],
+    });
+    expect(
+      validateDecision(both, other, [
+        { number: 31, fingerprint: "localsmokefailed", state: "open" },
+      ]).ok,
+    ).toBe(false);
+  });
   it("handles search_error and multi-problem coverage", () => {
     expect(
       validateDecision(
