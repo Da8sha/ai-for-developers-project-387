@@ -32,6 +32,9 @@ const el = {
   slotsFirst: document.getElementById(
     "slots-first",
   ) as HTMLButtonElement | null,
+  slotsNearest: document.getElementById(
+    "slots-nearest",
+  ) as HTMLButtonElement | null,
   slotsPrev: document.getElementById("slots-prev") as HTMLButtonElement | null,
   slotsNext: document.getElementById("slots-next") as HTMLButtonElement | null,
   slotsLast: document.getElementById("slots-last") as HTMLButtonElement | null,
@@ -210,6 +213,7 @@ function updatePaginationControls(): void {
   const atStart = currentPage <= 0;
   const atEnd = currentPage >= pages - 1;
   if (el.slotsFirst) el.slotsFirst.disabled = atStart;
+  if (el.slotsNearest) el.slotsNearest.disabled = atStart;
   if (el.slotsPrev) el.slotsPrev.disabled = atStart;
   if (el.slotsNext) el.slotsNext.disabled = atEnd;
   if (el.slotsLast) el.slotsLast.disabled = atEnd;
@@ -691,6 +695,7 @@ function initHeroActions(): void {
   });
 
   el.slotsFirst?.addEventListener("click", () => goToSlotPage(0));
+  el.slotsNearest?.addEventListener("click", () => goToSlotPage(0));
   el.slotsPrev?.addEventListener("click", () => goToSlotPage(currentPage - 1));
   el.slotsNext?.addEventListener("click", () => goToSlotPage(currentPage + 1));
   el.slotsLast?.addEventListener("click", () =>

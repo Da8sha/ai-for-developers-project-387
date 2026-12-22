@@ -29,7 +29,7 @@ function setupDom(): void {
         </div>
       </section>
       <section id="event-types-section"><div id="event-types"></div></section>
-      <section id="availability-section" class="hidden"><p id="availability-meta"></p><div id="slots-pagination" class="slots-pagination"><div class="slots-nav-side"><button type="button" class="slots-arrow" id="slots-first" aria-label="К первой странице" title="К первой странице" disabled>«</button><button type="button" class="slots-arrow" id="slots-prev" aria-label="Предыдущая страница" title="Предыдущая страница" disabled>‹</button></div><div id="time-slots" class="slots"></div><div class="slots-nav-side"><button type="button" class="slots-arrow" id="slots-next" aria-label="Следующая страница" title="Следующая страница" disabled>›</button><button type="button" class="slots-arrow" id="slots-last" aria-label="К последней странице" title="К последней странице" disabled>»</button></div></div></section>
+      <section id="availability-section" class="hidden"><p id="availability-meta"></p><div id="slots-pagination" class="slots-pagination"><div class="slots-nav-side"><button type="button" class="slots-arrow" id="slots-first" aria-label="К первой странице" title="К первой странице" disabled>«</button><button type="button" class="slots-nearest" id="slots-nearest" aria-label="К ближайшим слотам" title="К ближайшим слотам" disabled>К ближайшим слотам</button><button type="button" class="slots-arrow" id="slots-prev" aria-label="Предыдущая страница" title="Предыдущая страница" disabled>‹</button></div><div id="time-slots" class="slots"></div><div class="slots-nav-side"><button type="button" class="slots-arrow" id="slots-next" aria-label="Следующая страница" title="Следующая страница" disabled>›</button><button type="button" class="slots-arrow" id="slots-last" aria-label="К последней странице" title="К последней странице" disabled>»</button></div></div></section>
       <section id="booking-section" class="hidden">
         <button type="button" id="back-to-slots">← Выбрать другое время</button>
         <form id="booking-form"><input id="name"/><input id="email"/><input id="startAt"/><select id="timezone"><option value="Europe/Moscow">Europe/Moscow</option><option value="UTC">UTC</option></select><p id="form-error" class="hidden"></p></form>
@@ -542,6 +542,7 @@ describe("Главная страница", () => {
   function paginationButtons() {
     return {
       first: document.getElementById("slots-first") as HTMLButtonElement,
+      nearest: document.getElementById("slots-nearest") as HTMLButtonElement,
       prev: document.getElementById("slots-prev") as HTMLButtonElement,
       next: document.getElementById("slots-next") as HTMLButtonElement,
       last: document.getElementById("slots-last") as HTMLButtonElement,
@@ -564,13 +565,18 @@ describe("Главная страница", () => {
     document.querySelector<HTMLElement>(".event-card")?.click();
     await vi.advanceTimersByTimeAsync(100);
 
-    const { first, prev, next, last } = paginationButtons();
+    const { first, nearest, prev, next, last } = paginationButtons();
     const availabilityCalls = () =>
       fetchMock.mock.calls.filter(([url]) =>
         requestUrl(url).includes("/availability"),
       ).length;
 
     expect(first.tagName).toBe("BUTTON");
+    expect(nearest.tagName).toBe("BUTTON");
+    expect(nearest.type).toBe("button");
+    expect(nearest.getAttribute("aria-label")).toBe("К ближайшим слотам");
+    expect(nearest.title).toBe("К ближайшим слотам");
+    expect(nearest.textContent).toContain("К ближайшим слотам");
     expect(first.getAttribute("aria-label")).toBe("К первой странице");
     expect(first.title).toBe("К первой странице");
     expect(prev.getAttribute("aria-label")).toBe("Предыдущая страница");
@@ -583,7 +589,7 @@ describe("Главная страница", () => {
       [...document.querySelectorAll(".slots-nav-side")].map((side) =>
         side.textContent?.replace(/\s/g, ""),
       ),
-    ).toEqual(["«‹", "›»"]);
+    ).toEqual(["«Кближайшимслотам‹", "›»"]);
 
     expect(renderedSlots().length).toBe(24);
     expect(first.disabled).toBe(true);
@@ -641,6 +647,63 @@ describe("Главная страница", () => {
     expect(
       document.getElementById("slots-pagination")?.classList,
     ).not.toContain("hidden");
+    expect(availabilityCalls()).toBe(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("«К ближайшим слотам»: с последней страницы на первую без API, повторный клик и переход к бронированию", async () => {
+    const fetchMock = vi.fn(async (url: unknown) => {
+      const u = requestUrl(url);
+      if (u.includes("/availability")) return slotsResponse(60);
+      return eventTypesResponse();
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await mountMain();
+
+    document.querySelector<HTMLElement>(".event-card")?.click();
+    await vi.advanceTimersByTimeAsync(100);
+
+    const { first, nearest, prev, next, last } = paginationButtons();
+    const availabilityCalls = () =>
+      fetchMock.mock.calls.filter(([url]) =>
+        requestUrl(url).includes("/availability"),
+      ).length;
+    const page1First = renderedSlots()[0]?.textContent;
+    expect(nearest.disabled).toBe(true);
+
+    last.click();
+    expect(renderedSlots().length).toBe(12);
+    expect(nearest.disabled).toBe(false);
+    expect(first.disabled).toBe(false);
+    expect(prev.disabled).toBe(false);
+
+    // кнопка фокусируема (клавиатурная доступность)
+    nearest.focus();
+    expect(document.activeElement).toBe(nearest);
+
+    nearest.click();
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(page1First);
+    expect(nearest.disabled).toBe(true);
+    expect(first.disabled).toBe(true);
+    expect(prev.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
+    expect(availabilityCalls()).toBe(1);
+
+    // повторное нажатие на первой странице: без запросов и без изменений
+    nearest.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(renderedSlots().length).toBe(24);
+    expect(renderedSlots()[0]?.textContent).toBe(page1First);
+    expect(availabilityCalls()).toBe(1);
+
+    // после возврата можно выбрать ближайший слот и перейти к бронированию
+    renderedSlots()[0]?.click();
+    expect(
+      document.getElementById("booking-section")?.classList.contains("hidden"),
+    ).toBe(false);
+    expect(
+      (document.getElementById("startAt") as HTMLInputElement).dataset.iso,
+    ).toBeTruthy();
     expect(availabilityCalls()).toBe(1);
     vi.unstubAllGlobals();
   });
@@ -730,7 +793,8 @@ describe("Главная страница", () => {
     document.querySelector<HTMLElement>(".event-card")?.click();
     await vi.advanceTimersByTimeAsync(100);
 
-    const { first, prev, next, last } = paginationButtons();
+    const { first, nearest, prev, next, last } = paginationButtons();
+    expect(nearest.disabled).toBe(true);
     expect(renderedSlots().length).toBe(0);
     expect(document.getElementById("time-slots")?.textContent).toContain(
       "Нет доступных слотов",

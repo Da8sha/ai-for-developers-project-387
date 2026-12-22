@@ -408,5 +408,27 @@ test.describe("полный сценарий бронирования без п�
     await expect(slots.first()).toHaveText(firstOnPage1);
     await expect(page.locator("#slots-first")).toBeDisabled();
     await expect(page.locator("#slots-prev")).toBeDisabled();
+
+    // кнопка «К ближайшим слотам»: возврат с последней страницы клавиатурой
+    await page.locator("#slots-last").click();
+    await expect(slots.first()).not.toHaveText(firstOnPage1);
+    const nearest = page.locator("#slots-nearest");
+    await expect(nearest).toBeEnabled();
+    await expect(nearest).toHaveAttribute("aria-label", "К ближайшим слотам");
+    await nearest.focus();
+    await expect(nearest).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(slots.first()).toHaveText(firstOnPage1);
+    await expect(nearest).toBeDisabled();
+    await expect(page.locator("#slots-first")).toBeDisabled();
+    await expect(page.locator("#slots-prev")).toBeDisabled();
+
+    // узкий экран: кнопка видна и пагинация не ломается
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.locator("#slots-next").click();
+    await expect(page.locator("#slots-nearest")).toBeVisible();
+    await page.screenshot({ path: "test-results/nearest-mobile.png" });
+    await page.locator("#slots-nearest").click();
+    await expect(slots.first()).toHaveText(firstOnPage1);
   });
 });
