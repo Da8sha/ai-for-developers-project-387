@@ -5,8 +5,13 @@
 // the workflow gate step decides the job result from result.json outputs.
 // Usage: node scripts/monitoring-check.mjs   (env: APP_URL, optional GITHUB_OUTPUT)
 
-import { createHash } from "node:crypto";
 import { mkdir, writeFile, appendFile } from "node:fs/promises";
+
+import {
+  legacyAliasesFor,
+  maskSecret,
+  problemFingerprint,
+} from "./monitoring-common.mjs";
 
 // Free-tier Render services sleep when idle: the first request pays a cold
 // start (~10-15s). One attempt is not enough — allow 30s per probe and retry
@@ -16,13 +21,9 @@ const MAX_ATTEMPTS = 2;
 const OUT_DIR = "monitoring-output";
 const checkedAt = new Date().toISOString();
 const rawUrl = process.env.APP_URL ?? "";
-
-function fingerprint(problemCode, normalizedUrl, detail) {
-  return createHash("sha256")
-    .update(`${problemCode}|${normalizedUrl}|${detail}`)
-    .digest("hex")
-    .slice(0, 16);
-}
+const demo = process.env.MONITORING_DEMO === "true";
+const checkedSha = process.env.CHECKED_SHA ?? process.env.GITHUB_SHA ?? "";
+const mask = (t) => maskSecret(t ?? "", rawUrl);
 
 function normalize(url) {
   const u = new URL(url);
@@ -81,7 +82,7 @@ if (!rawUrl.trim()) {
   let base;
   try {
     base = normalize(rawUrl);
-    displayUrl = base;
+    displayUrl = "<APP_URL>";
   } catch {
     problems.push({
       code: "missing_app_url",
@@ -118,9 +119,11 @@ if (!rawUrl.trim()) {
               : isHealth
                 ? "health_unhealthy"
                 : `http_${c.status}`,
-          detail: c.error,
+          detail: mask(c.error),
           httpStatus: c.status,
-          url: c.url,
+          url: mask(c.url),
+          urlKey: normalize(c.url),
+          detailKey: c.status ? String(c.status) : mask(c.error).split(":")[0],
           durationMs: c.durationMs,
         });
       }
@@ -128,26 +131,46 @@ if (!rawUrl.trim()) {
   }
 }
 
+if (process.env.LOCAL_BUILD_FAILED === "true") {
+  problems.push({
+    code: "local_build_failed",
+    detail: "Local build failed",
+    httpStatus: 0,
+    detailKey: "local_build_failed",
+  });
+}
+if (process.env.LOCAL_SMOKE_FAILED === "true") {
+  problems.push({
+    code: "local_smoke_failed",
+    detail: "Local smoke test failed",
+    httpStatus: 0,
+    detailKey: "local_smoke_failed",
+  });
+}
+for (const prob of problems) {
+  prob.fingerprint = problemFingerprint(prob, { demo });
+  if (!demo) {
+    const legacy = legacyAliasesFor(prob, { rawUrl });
+    if (legacy.length) prob.legacy_fingerprints = legacy;
+  }
+}
+const publishedProblems = problems.map(
+  ({ urlKey: _urlKey, detailKey: _detailKey, ...rest }) => rest,
+);
 const failed = problems.length > 0;
 const primary = problems[0] ?? null;
 const result = {
   status: failed ? "failure" : "success",
   problem_code: primary?.code ?? "",
   http_status: primary?.httpStatus ?? 0,
-  error: primary?.detail ?? "",
+  error: mask(primary?.detail ?? ""),
   app_url: displayUrl,
+  checked_sha: checkedSha,
+  demo,
   checked_at: checkedAt,
-  fingerprint: failed
-    ? fingerprint(
-        primary.code,
-        primary.url ? normalize(primary.url) : displayUrl || "<unset>",
-        primary.httpStatus
-          ? String(primary.httpStatus)
-          : primary.detail.split(":")[0],
-      )
-    : "",
-  checks,
-  problems,
+  fingerprint: primary?.fingerprint ?? "",
+  checks: checks.map((c) => ({ ...c, url: mask(c.url), error: mask(c.error) })),
+  problems: publishedProblems,
 };
 
 const lines = [
@@ -180,7 +203,7 @@ lines.push("", "## Checks", "");
 if (checks.length === 0) lines.push("- (no checks performed)");
 for (const c of checks) {
   lines.push(
-    `- \`${c.url}\` → ${c.status || "no response"} (${c.durationMs} ms)${c.error ? ` — ${c.error}` : ""}`,
+    `- \`${mask(c.url)}\` → ${c.status || "no response"} (${c.durationMs} ms)${c.error ? ` — ${mask(c.error)}` : ""}`,
   );
 }
 if (!failed) lines.push("", "All checks passed.");
@@ -203,9 +226,9 @@ const outputs = [
 if (process.env.GITHUB_OUTPUT) {
   await appendFile(process.env.GITHUB_OUTPUT, `${outputs.join("\n")}\n`);
 }
-if (process.env.GITHUB_STEP_SUMMARY) {
-  await appendFile(process.env.GITHUB_STEP_SUMMARY, report);
-}
+// No Step Summary here: unguarded report must never be published.
+// Summary is written later only from guard-passed publish copies
+// (scripts/write-step-summary.mjs).
 console.log(
   `[monitoring] status=${result.status} problem=${result.problem_code || "-"} checks=${checks.length}`,
 );

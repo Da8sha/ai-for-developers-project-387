@@ -12,7 +12,7 @@ const stages = [
   ["Lint (prettier)", "npx prettier --check ."],
   ["Typecheck (frontend)", "npm run typecheck"],
   ["Typecheck (server)", "npx tsc --noEmit -p tsconfig.server.json"],
-  ["Unit-тесты", "npx vitest run src"],
+  ["Unit-тесты", "npx vitest run src scripts"],
   ["Серверные HTTP-тесты", "npx vitest run server/app.test.ts"],
   ["Сборка (dist для backend)", "npm run build"],
   ["Playwright E2E с реальным backend", "npm run test:e2e"],
