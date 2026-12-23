@@ -41,6 +41,17 @@ describe("monitoring workflow: agent isolation (variant A)", () => {
     );
   });
 
+  it("invokes the agent on problems or manual dispatch, not on scheduled healthy runs (#53)", () => {
+    expect(workflow).toContain(
+      "(steps.check.outputs.status == 'failure' || github.event_name == 'workflow_dispatch') && steps.cli.outcome == 'success'",
+    );
+    expect(workflow).toContain(
+      "Scheduled healthy run: agent intentionally not invoked",
+    );
+    expect(workflow).toContain('elif [ "$AGENT_OUTCOME" = "success" ]; then');
+    expect(workflow).toContain('if [ "$AGENT_OUTCOME" = "success" ]; then');
+  });
+
   it("keeps the monitoring.search tool and pre-guard gating", () => {
     expect(workflow).toContain("tools.monitoring.search");
     expect(workflow).toContain(
