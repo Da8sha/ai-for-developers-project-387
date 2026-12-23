@@ -52,6 +52,14 @@ jobs:
             echo "Команда /oc или /opencode не найдена — запуск пропущен."
           fi
 
+      # Node нужен уже бюджетному скрипту: setup-node поднимаем до него
+      # (сама установка Node вызовом модели не является и бюджетом не гейтится).
+      - name: Setup Node.js 24
+        if: steps.trigger.outputs.matched == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
       # Бюджет команд /oc на PR (Issue #56): fail-closed резерв попытки ДО
       # вызова модели, общий для обычных и построчных комментариев.
       # Скрипт берётся из default branch, а не из HEAD PR: код из PR не должен
@@ -83,12 +91,6 @@ jobs:
       - name: Remove budget tool
         if: always() && steps.trigger.outputs.matched == 'true'
         run: rm -rf .oc-budget-tool
-
-      - name: Setup Node.js 24
-        if: steps.trigger.outputs.matched == 'true' && steps.budget.outputs.allowed == 'true'
-        uses: actions/setup-node@v5
-        with:
-          node-version: 24
 
       # Checkout после проверки команды. persist-credentials: false —
       # агент не должен случайно запушить встроенным GITHUB_TOKEN;

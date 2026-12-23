@@ -216,6 +216,20 @@ describe("oc-budget.mjs CLI (fail-closed)", () => {
     expect(res2.sink).not.toContain("opencode-command-budget:");
   });
 
+  it("Re-run отклонённого запуска не дублирует комментарий-отказ", async () => {
+    const fixture = {
+      ...exhaustedFixture,
+      comments: [
+        ...exhaustedFixture.comments,
+        botComment("<!-- opencode-command-budget-exceeded: comment-104 -->"),
+      ],
+    };
+    const res = await runCli({}, fixture);
+    expect(res.code).toBe(0);
+    expect(res.output).toContain("allowed=false");
+    expect(res.sink).not.toContain("opencode-command-budget-exceeded");
+  });
+
   it("ошибка публикации резерва запрещает вызов модели", async () => {
     const res = await runCli(
       { OC_BUDGET_SINK: join(tmpdir(), "oc-budget-no-such-dir", "sink.txt") },
@@ -245,11 +259,14 @@ describe("opencode.yml: бюджет перед моделью, явный allow
     expect(yml.indexOf("Reserve /oc budget")).toBeLessThan(
       yml.indexOf("Run OpenCode"),
     );
+    // Node ставится до бюджетного скрипта (не из образа runner по умолчанию).
+    expect(yml.indexOf("- name: Setup Node.js 24")).toBeLessThan(
+      yml.indexOf("Reserve /oc budget"),
+    );
   });
 
   it("все шаги к модели требуют allowed == true", () => {
     const steps: Array<[string, string]> = [
-      ["Setup Node.js 24", "- name: Setup Node.js 24\n"],
       ["Checkout", "- name: Checkout\n"],
       ["Verify vendored skills", "- name: Verify vendored skills\n"],
       ["Install OpenCode CLI 2.5.1", "- name: Install OpenCode CLI 2.5.1\n"],

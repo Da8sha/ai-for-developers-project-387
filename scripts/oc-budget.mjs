@@ -20,7 +20,7 @@ export function isTrustedBot(comment) {
   const login = comment?.author?.login ?? "";
   return login.replace(/\[bot\]$/, "") === "github-actions";
 }
-export const TRUSTED_BOT = "github-actions[bot]";
+
 export const MARKER_PREFIX = "<!-- opencode-command-budget:";
 export const EXCEEDED_PREFIX = "<!-- opencode-command-budget-exceeded:";
 
@@ -80,7 +80,13 @@ export function decideBudget({
 }
 
 async function gh(args) {
-  const { stdout } = await execFileAsync("gh", args, { encoding: "utf8" });
+  // timeout/maxBuffer: зависание gh уходит в fail-closed быстро, а не держит
+  // concurrency-группу PR до общего timeout-minutes workflow.
+  const { stdout } = await execFileAsync("gh", args, {
+    encoding: "utf8",
+    timeout: 60_000,
+    maxBuffer: 10 * 1024 * 1024,
+  });
   return stdout;
 }
 
