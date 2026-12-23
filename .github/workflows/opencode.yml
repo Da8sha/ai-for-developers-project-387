@@ -52,8 +52,43 @@ jobs:
             echo "Команда /oc или /opencode не найдена — запуск пропущен."
           fi
 
-      - name: Setup Node.js 24
+      # Бюджет команд /oc на PR (Issue #56): fail-closed резерв попытки ДО
+      # вызова модели, общий для обычных и построчных комментариев.
+      # Скрипт берётся из default branch, а не из HEAD PR: код из PR не должен
+      # решать, разрешён ли ему вызов модели. Логика и тесты —
+      # scripts/oc-budget.mjs и src/oc-budget.test.ts.
+      - name: Checkout budget tool (default branch)
         if: steps.trigger.outputs.matched == 'true'
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+          path: .oc-budget-tool
+
+      - name: Reserve /oc budget
+        id: budget
+        if: steps.trigger.outputs.matched == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          IS_PR: ${{ github.event_name == 'pull_request_review_comment' || github.event.issue.pull_request != null }}
+          OC_BUDGET_LIMIT: "3"
+          PR_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node .oc-budget-tool/scripts/oc-budget.mjs
+
+      - name: Remove budget tool
+        if: always() && steps.trigger.outputs.matched == 'true'
+        run: rm -rf .oc-budget-tool
+
+      # Setup Node — после бюджета и только при allowed: Node для бюджетного
+      # скрипта берётся предустановленный в образе ubuntu-latest, а pinned
+      # Node 24 нужен уже шагам с моделью (критерий приёмки #56 п.2).
+      - name: Setup Node.js 24
+        if: steps.trigger.outputs.matched == 'true' && steps.budget.outputs.allowed == 'true'
         uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -62,7 +97,7 @@ jobs:
       # агент не должен случайно запушить встроенным GITHUB_TOKEN;
       # для push/PR используется только AGENT_GITHUB_TOKEN.
       - name: Checkout
-        if: steps.trigger.outputs.matched == 'true'
+        if: steps.trigger.outputs.matched == 'true' && steps.budget.outputs.allowed == 'true'
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -73,7 +108,7 @@ jobs:
       # (.agents/skills/, см. AGENTS.md) и попадают в runner через checkout.
       # Падение шага здесь — сигнал, что скиллы потеряны из репозитория.
       - name: Verify vendored skills
-        if: steps.trigger.outputs.matched == 'true'
+        if: steps.trigger.outputs.matched == 'true' && steps.budget.outputs.allowed == 'true'
         run: |
           for skill in to-spec to-tickets implement-spec setup-matt-pocock-skills; do
             test -f ".agents/skills/$skill/SKILL.md" || { echo "Missing skill: $skill"; exit 1; }
@@ -83,13 +118,13 @@ jobs:
           echo "Skills available: $(ls .agents/skills | tr '\n' ' ')"
 
       - name: Install OpenCode CLI 2.5.1
-        if: steps.trigger.outputs.matched == 'true'
+        if: steps.trigger.outputs.matched == 'true' && steps.budget.outputs.allowed == 'true'
         run: |
           npm install --global @opencode/cli@2.5.1
           opencode --version
 
       - name: Run OpenCode
-        if: steps.trigger.outputs.matched == 'true'
+        if: steps.trigger.outputs.matched == 'true' && steps.budget.outputs.allowed == 'true'
         env:
           # Модельный доступ (провайдер OpenCode).
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
