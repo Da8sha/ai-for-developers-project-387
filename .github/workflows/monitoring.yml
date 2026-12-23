@@ -62,7 +62,7 @@ jobs:
         run: node scripts/monitoring-check.mjs
       - name: Secret-guard report before handing to agent
         id: pre_guard
-        if: ${{ steps.check.outcome == 'success' && steps.check.outputs.status == 'failure' }}
+        if: ${{ steps.check.outcome == 'success' }}
         continue-on-error: true
         env:
           APP_URL: ${{ inputs.demo_unreachable && 'http://127.0.0.1:9' || secrets.APP_URL }}
@@ -77,7 +77,7 @@ jobs:
           fi
       - name: Prepare trusted search journal (per-run key, allowed fingerprints)
         id: journal_key
-        if: ${{ steps.check.outputs.status == 'failure' && steps.pre_guard.outputs.pre_guard == 'success' }}
+        if: ${{ (steps.check.outputs.status == 'failure' || github.event_name == 'workflow_dispatch') && steps.pre_guard.outputs.pre_guard == 'success' }}
         run: |
           mkdir -p monitoring-output
           : > "$RUNNER_TEMP/search-journal.jsonl"
@@ -90,13 +90,13 @@ jobs:
           echo "legacy=$(jq -c 'reduce .problems[] as $p ({}; if $p.legacy_fingerprints then .[$p.fingerprint] = $p.legacy_fingerprints else . end)' monitoring-output/result.json)" >> "$GITHUB_OUTPUT"
       - name: Install OpenCode CLI 2.5.1
         id: cli
-        if: ${{ steps.check.outputs.status == 'failure' && steps.pre_guard.outputs.pre_guard == 'success' }}
+        if: ${{ (steps.check.outputs.status == 'failure' || github.event_name == 'workflow_dispatch') && steps.pre_guard.outputs.pre_guard == 'success' }}
         run: |
           npm install --global @opencode/cli@2.5.1
           opencode --version
       - name: "Agent decision via stdout (T0 method --format json)"
         id: agent
-        if: ${{ steps.check.outputs.status == 'failure' && steps.cli.outcome == 'success' && steps.pre_guard.outputs.pre_guard == 'success' }}
+        if: ${{ (steps.check.outputs.status == 'failure' || github.event_name == 'workflow_dispatch') && steps.cli.outcome == 'success' && steps.pre_guard.outputs.pre_guard == 'success' }}
         timeout-minutes: 15
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -155,6 +155,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           AGENT_OUTCOME: ${{ steps.agent.outcome }}
+          EVENT_NAME: ${{ github.event_name }}
           MONITORING_JOURNAL_KEY: ${{ steps.journal_key.outputs.key }}
           PRE_GUARD: ${{ steps.pre_guard.outputs.pre_guard }}
         run: |
@@ -166,12 +167,12 @@ jobs:
             echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
             : > monitoring-output/search-journal.jsonl
             echo "1" > monitoring-output/agent-exit.txt
-          elif [ "$CHECK_STATUS" = "failure" ] && [ "$PRE_GUARD" != "success" ]; then
+          elif [ "$PRE_GUARD" != "success" ]; then
             status=error
             echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
             : > monitoring-output/search-journal.jsonl
             echo "1" > monitoring-output/agent-exit.txt
-          elif [ "$CHECK_STATUS" = "failure" ]; then
+          elif [ "$AGENT_OUTCOME" = "success" ]; then
             if node scripts/extract-agent-decision.mjs monitoring-output/agent-raw.jsonl monitoring-output/agent-decision.json 2> monitoring-output/agent-error.log; then
               # publish only the sanitized agent stdout (extracted decision text events)
               node scripts/agent-output-text.mjs monitoring-output/agent-raw.jsonl monitoring-output/agent-output.txt
@@ -179,7 +180,14 @@ jobs:
               status=error
               [ -f monitoring-output/agent-decision.json ] || echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
             fi
+          elif [ "$CHECK_STATUS" = "failure" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            # Agent was expected (problems found or manual run) but did not succeed.
+            status=error
+            echo '{"decisions":[],"search_error":true}' > monitoring-output/agent-decision.json
+            : > monitoring-output/search-journal.jsonl
+            echo "1" > monitoring-output/agent-exit.txt
           else
+            # Scheduled healthy run: agent intentionally not invoked.
             echo '{"decisions":[],"search_error":false}' > monitoring-output/agent-decision.json
             echo "0" > monitoring-output/agent-exit.txt
             : > monitoring-output/agent-output.txt
@@ -187,7 +195,7 @@ jobs:
           # D2/D3: trusted journal must prove a successful search for EVERY
           # problem, corroborated by raw tool_use events, and the decision
           # must match the factual search results. Nonzero agent exit fails.
-          if [ "$CHECK_STATUS" = "failure" ]; then
+          if [ "$AGENT_OUTCOME" = "success" ]; then
             # Journal lives outside the agent workspace (RUNNER_TEMP); copy it
             # in only now, for trusted verification and guarded publication.
             cp "$RUNNER_TEMP/search-journal.jsonl" monitoring-output/search-journal.jsonl 2>/dev/null || true
