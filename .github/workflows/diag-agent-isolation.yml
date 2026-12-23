@@ -8,6 +8,8 @@ name: diag-agent-isolation
 
 on:
   workflow_dispatch:
+  push:
+    branches: [diag/agent-isolation-check]
 
 permissions:
   contents: read
