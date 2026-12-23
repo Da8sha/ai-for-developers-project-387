@@ -564,6 +564,84 @@ Merge PR №38 выполнен человеком (`c3c6455…`) после п�
 разбора замечаний; автоматика решение о merge не принимала. Все четыре
 задачи (#34–#37) закрыты автоматически через `Closes` в момент merge.
 
+## Доказательства устранения замечаний наставника (шаги 3–5)
+
+Подготовлено к повторной сдаче наставнику. Учебный PR
+[#58](https://github.com/Da8sha/ai-for-developers-project-387/pull/58) не
+мержится; его HEAD на момент демонстрации —
+`fd55912879c79b8dcc3b4b1fac6e3d9e7f93010a` (base `main` —
+`039e172755b31e016188f0011e828f84eb82fdaa`), неизменность HEAD проверена
+при подготовке этого раздела.
+
+### Шаг 3 — согласование до реализации
+
+- Issue [#55](https://github.com/Da8sha/ai-for-developers-project-387/issues/55)
+  содержит оригинальные датированные фрагменты диалога OpenCode от
+  22.12.2026 (исходное обращение 20:00:40Z, доработанная спецификация
+  20:05:36Z, правка `#slots-today` → `#slots-nearest` в 20:10:21Z,
+  утверждение спецификации 20:11:00Z, разрешение на реализацию 20:12:38Z).
+- Задачи [#34](https://github.com/Da8sha/ai-for-developers-project-387/issues/34),
+  [#35](https://github.com/Da8sha/ai-for-developers-project-387/issues/35),
+  [#36](https://github.com/Da8sha/ai-for-developers-project-387/issues/36),
+  [#37](https://github.com/Da8sha/ai-for-developers-project-387/issues/37)
+  созданы после утверждения спецификации; реализация —
+  [PR #38](https://github.com/Da8sha/ai-for-developers-project-387/pull/38).
+- **Ретроспективный характер публикации:** Issue #55 опубликована
+  23.12.2026, уже после реализации; датированные оригиналы в ней взяты из
+  локальной истории сессии OpenCode от 22.12.2026. Это прямо зафиксировано
+  в самой Issue #55 — датированных комментариев согласования в GitHub на
+  момент создания PR #38 не было.
+
+### Шаг 4 — бюджет команд /oc
+
+Согласованная спецификация —
+[Issue #56](https://github.com/Da8sha/ai-for-developers-project-387/issues/56);
+реализация —
+[PR #57](https://github.com/Da8sha/ai-for-developers-project-387/pull/57)
+(merged); учебная демонстрация —
+[PR #58](https://github.com/Da8sha/ai-for-developers-project-387/pull/58).
+Лимит — 3 попытки на PR, включая повторные запуски (Re-run); проверка
+выполняется fail-closed до вызова модели, tool берётся с `main`.
+
+| Попытка | Запуск                           | Событие                              | SHA запуска          | Результат                  | Лог                                                                                         |
+| ------- | -------------------------------- | ------------------------------------ | -------------------- | -------------------------- | ------------------------------------------------------------------------------------------- |
+| 1       | opencode #52, attempt 1          | обычный комментарий                  | `039e172…` (main)    | резерв 0/3, модель вызвана | https://github.com/Da8sha/ai-for-developers-project-387/actions/runs/51441608842/attempts/1 |
+| 2       | opencode #53, attempt 1          | построчный комментарий               | `fd55912…` (HEAD PR) | резерв 1/3, модель вызвана | https://github.com/Da8sha/ai-for-developers-project-387/actions/runs/51442930380            |
+| 3       | opencode #52, attempt 2 (Re-run) | обычный комментарий, повтор          | `039e172…` (main)    | резерв 2/3, модель вызвана | https://github.com/Da8sha/ai-for-developers-project-387/actions/runs/51441608842/attempts/2 |
+| 4       | opencode #54, attempt 1          | обычный комментарий                  | `039e172…` (main)    | **отказ**: бюджет исчерпан | https://github.com/Da8sha/ai-for-developers-project-387/actions/runs/51445631791/attempts/1 |
+| 5       | opencode #54, attempt 2 (Re-run) | повторный запуск отклонённой попытки | `039e172…` (main)    | **повторный отказ**        | https://github.com/Da8sha/ai-for-developers-project-387/actions/runs/51445631791/attempts/2 |
+
+Проверено по фактическим логам: в обоих отказах (#54, обе попытки) шаг
+«Run OpenCode» в логе отсутствует — **модель не вызывалась**; в логе
+прямо указано «Модель не вызывалась» и причина «исчерпан лимит команд /oc
+на этот PR (3/3 попыток, включая повторные запуски)». На PR ровно три
+доверенных комментария-резерва (`opencode-command-budget`), комментарий об
+отказе (`opencode-command-budget-exceeded`) ровно один — повторный запуск
+дубль не создал. HEAD PR #58 не изменился
+(`fd55912879c79b8dcc3b4b1fac6e3d9e7f93010a`).
+
+Бюджет команд /oc — это бюджет **ручных** команд по комментариям (до 3 на
+PR). Он не распространяется на автоматическое авторевью PR
+(`opencode-review.yml`), у которого отдельный механизм (резерв
+`opencode-autoreview-budget` на HEAD SHA) и отдельный лимит.
+
+### Шаг 5 — успешный ручной запуск мониторинга
+
+Спецификация —
+[Issue #53](https://github.com/Da8sha/ai-for-developers-project-387/issues/53);
+реализация —
+[PR #54](https://github.com/Da8sha/ai-for-developers-project-387/pull/54).
+Успешный ручной запуск из `main`
+(`40286d29f6e392e746c2b30711bb31dbc6e864bc`, `workflow_dispatch`):
+https://github.com/Da8sha/ai-for-developers-project-387/actions/runs/51430650843
+
+Сохранённый отчёт (`monitoring-51430650843/report.md`): статус `success`,
+проверки приложения и `/health` — 200, «All checks passed». Вывод агента
+(`agent-output.txt`): маркер `monitoring-decision` с пустым списком решений
+`{"decisions":[],"search_error":false}` — агент вызван и ответил, но при
+здоровом приложении новых Issues не создано (повторная проверка дублей по
+fingerprint в job `execute` также не нашла совпадений).
+
 ## О Хекслете
 
 [Хекслет](https://ru.hexlet.io/) — школа программирования: авторские программы обучения с практикой, поддержкой наставников и реальными проектами, которые остаются в резюме. Этот репозиторий — один из таких проектов.
