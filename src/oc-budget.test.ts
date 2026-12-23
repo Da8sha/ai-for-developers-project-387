@@ -6,8 +6,11 @@ import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
-// @ts-expect-error -- обычный .mjs без типов рядом со скриптом workflow
-import { decideBudget, markerFor } from "../scripts/oc-budget.mjs";
+import {
+  decideBudget,
+  markerFor,
+  normalizeRestComments,
+} from "../scripts/oc-budget.mjs";
 
 const execFileAsync = promisify(execFile);
 // Реальный формат gh pr view (GraphQL): login без суффикса [bot].
@@ -123,6 +126,26 @@ describe("decideBudget: общий бюджет 3 на оба типа комм�
   });
 });
 
+describe("normalizeRestComments: пагинируемое чтение REST-комментариев", () => {
+  it("маппит user.login в author.login и объединяет страницы без усечения на 100", () => {
+    const page = (from: number, count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        body: `c${from + i}`,
+        user: { login: from + i === 0 ? "github-actions[bot]" : "some-user" },
+      }));
+    const merged = [
+      ...normalizeRestComments(page(0, 100)),
+      ...normalizeRestComments(page(100, 5)),
+    ];
+    expect(merged).toHaveLength(105);
+    expect(merged[0].author.login).toBe("github-actions[bot]");
+    expect(merged.filter((c) => c.author.login.includes("bot"))).toHaveLength(
+      1,
+    );
+    expect(merged[104].author.login).toBe("some-user");
+  });
+});
+
 describe("oc-budget.mjs CLI (fail-closed)", () => {
   // Тестовый шов скрипта: OC_BUDGET_FIXTURE/SINK вместо gh.
   async function runCli(envExtra: Record<string, string>, fixture: unknown) {
@@ -144,6 +167,7 @@ describe("oc-budget.mjs CLI (fail-closed)", () => {
       await execFileAsync(process.execPath, [script], {
         env: {
           ...process.env,
+          NODE_ENV: "test",
           IS_PR: "true",
           OC_BUDGET_LIMIT: "3",
           PR_NUMBER: "56",
@@ -259,14 +283,16 @@ describe("opencode.yml: бюджет перед моделью, явный allow
     expect(yml.indexOf("Reserve /oc budget")).toBeLessThan(
       yml.indexOf("Run OpenCode"),
     );
-    // Node ставится до бюджетного скрипта (не из образа runner по умолчанию).
-    expect(yml.indexOf("- name: Setup Node.js 24")).toBeLessThan(
+    // Setup Node — после бюджета и гейтится allowed (критерий приёмки п.2);
+    // бюджетный скрипт использует предустановленный Node образа runner.
+    expect(yml.indexOf("- name: Setup Node.js 24")).toBeGreaterThan(
       yml.indexOf("Reserve /oc budget"),
     );
   });
 
   it("все шаги к модели требуют allowed == true", () => {
     const steps: Array<[string, string]> = [
+      ["Setup Node.js 24", "- name: Setup Node.js 24\n"],
       ["Checkout", "- name: Checkout\n"],
       ["Verify vendored skills", "- name: Verify vendored skills\n"],
       ["Install OpenCode CLI 2.5.1", "- name: Install OpenCode CLI 2.5.1\n"],

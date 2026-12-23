@@ -105,22 +105,50 @@ function writeSummary(lines) {
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
 }
 
+// Тестовый шов доступен только при явном NODE_ENV=test (vitest его ставит);
+// в workflow эта переменная не задаётся, production всегда ходит в gh.
+function testSeamEnabled() {
+  return process.env.NODE_ENV === "test";
+}
+
+// REST issue-комментарии -> внутренний формат {body, author:{login}}.
+export function normalizeRestComments(items) {
+  return (items ?? []).map((c) => ({
+    body: c.body ?? "",
+    author: { login: c.user?.login ?? "" },
+  }));
+}
+
 async function fetchPrData(prNumber) {
-  if (process.env.OC_BUDGET_FIXTURE) {
+  if (testSeamEnabled() && process.env.OC_BUDGET_FIXTURE) {
     return JSON.parse(readFileSync(process.env.OC_BUDGET_FIXTURE, "utf8"));
   }
-  const raw = await gh([
+  // Пагинация обязательна: `gh pr view --json comments` молча обрезает
+  // выборку на 100 и на длинных PR бюджет превращался бы в fail-open.
+  const repo = process.env.GH_REPO;
+  const comments = [];
+  for (let page = 1; page <= 20; page += 1) {
+    const raw = await gh([
+      "api",
+      `repos/${repo}/issues/${prNumber}/comments?per_page=100&page=${page}`,
+    ]);
+    const items = JSON.parse(raw);
+    comments.push(...normalizeRestComments(items));
+    if (!Array.isArray(items) || items.length < 100) break;
+    if (page === 20) throw new Error("Превышен предел пагинации комментариев");
+  }
+  const headRaw = await gh([
     "pr",
     "view",
     String(prNumber),
     "--json",
-    "comments,headRefOid",
+    "headRefOid",
   ]);
-  return JSON.parse(raw);
+  return { comments, headRefOid: JSON.parse(headRaw).headRefOid };
 }
 
 async function publishComment(prNumber, body) {
-  if (process.env.OC_BUDGET_SINK) {
+  if (testSeamEnabled() && process.env.OC_BUDGET_SINK) {
     appendFileSync(process.env.OC_BUDGET_SINK, body + "\n---\n");
     return;
   }
