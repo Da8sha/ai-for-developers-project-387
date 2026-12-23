@@ -1,0 +1,206 @@
+// Бюджет команд /oc на PR: резерв попытки до вызова модели (см. Issue #56).
+// Fail-closed: любая ошибка чтения/публикации -> allowed=false, exit 1.
+// Учитываются только маркеры от github-actions[bot]; пользовательские
+// маркеры в комментариях игнорируются.
+//
+// Тестовый шов (только для vitest): если задан OC_BUDGET_FIXTURE, script
+// читает комментарии из этого JSON-файла, а публикацию резерва/отказа
+// записывает в OC_BUDGET_SINK вместо вызова gh. В workflow не задаётся.
+
+import { execFile } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+export const TRUSTED_BOT = "github-actions[bot]";
+export const MARKER_PREFIX = "<!-- opencode-command-budget:";
+export const EXCEEDED_PREFIX = "<!-- opencode-command-budget-exceeded:";
+
+export function markerFor(commentId, runId, runAttempt) {
+  return `${MARKER_PREFIX} comment-${commentId} run-${runId} attempt-${runAttempt} -->`;
+}
+
+export function exceededMarkerFor(commentId) {
+  return `${EXCEEDED_PREFIX} comment-${commentId} -->`;
+}
+
+// Только доверенные маркеры автоматизации; комментарии пользователей — нет.
+export function parseTrustedMarkers(comments) {
+  const markers = [];
+  for (const comment of comments ?? []) {
+    if (comment?.author?.login !== TRUSTED_BOT) continue;
+    const body = comment.body ?? "";
+    for (const match of body.matchAll(
+      /<!-- opencode-command-budget: comment-(\d+) run-(\d+) attempt-(\d+) -->/g,
+    )) {
+      markers.push({
+        commentId: match[1],
+        runId: match[2],
+        runAttempt: match[3],
+      });
+    }
+  }
+  return markers;
+}
+
+export function hasExceededNotice(comments, commentId) {
+  const marker = exceededMarkerFor(commentId);
+  return (comments ?? []).some(
+    (c) => c?.author?.login === TRUSTED_BOT && (c.body ?? "").includes(marker),
+  );
+}
+
+// Решение по бюджету. Попытка — (commentId, runId, runAttempt): Re-run с новым
+// runAttempt тратит новый слот, повтор того же runAttempt слот переиспользует.
+export function decideBudget({
+  comments,
+  commentId,
+  runId,
+  runAttempt,
+  limit,
+}) {
+  const markers = parseTrustedMarkers(comments);
+  const keys = new Set(
+    markers.map((m) => `${m.commentId}/${m.runId}/${m.runAttempt}`),
+  );
+  const ownKey = `${commentId}/${runId}/${runAttempt}`;
+  if (keys.has(ownKey))
+    return { allowed: true, reason: "already-reserved", used: keys.size };
+  if (keys.size >= limit)
+    return { allowed: false, reason: "exceeded", used: keys.size };
+  return { allowed: true, reason: "reserve", used: keys.size };
+}
+
+async function gh(args) {
+  const { stdout } = await execFileAsync("gh", args, { encoding: "utf8" });
+  return stdout;
+}
+
+function writeOutputs(entries) {
+  if (!process.env.GITHUB_OUTPUT) return;
+  appendFileSync(
+    process.env.GITHUB_OUTPUT,
+    Object.entries(entries)
+      .map(([k, v]) => `${k}=${v}`)
+      .join("\n") + "\n",
+  );
+}
+
+function writeSummary(lines) {
+  if (!process.env.GITHUB_STEP_SUMMARY) return;
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+}
+
+async function fetchPrData(prNumber) {
+  if (process.env.OC_BUDGET_FIXTURE) {
+    return JSON.parse(readFileSync(process.env.OC_BUDGET_FIXTURE, "utf8"));
+  }
+  const raw = await gh([
+    "pr",
+    "view",
+    String(prNumber),
+    "--json",
+    "comments,headRefOid",
+  ]);
+  return JSON.parse(raw);
+}
+
+async function publishComment(prNumber, body) {
+  if (process.env.OC_BUDGET_SINK) {
+    appendFileSync(process.env.OC_BUDGET_SINK, body + "\n---\n");
+    return;
+  }
+  await gh(["pr", "comment", String(prNumber), "--body", body]);
+}
+
+async function main() {
+  const env = process.env;
+  // Обычные Issue бюджетом не ограничиваются.
+  if (env.IS_PR !== "true") {
+    writeOutputs({ allowed: "true", reason: "not-pr" });
+    console.log("Комментарий не к PR — бюджет /oc не применяется.");
+    return;
+  }
+  const limit = Number(env.OC_BUDGET_LIMIT ?? "3");
+  const commentId = env.COMMENT_ID;
+  const runId = env.RUN_ID;
+  const runAttempt = env.RUN_ATTEMPT;
+  try {
+    const data = await fetchPrData(env.PR_NUMBER);
+    const headSha = data.headRefOid ?? env.HEAD_SHA ?? "unknown";
+    const runUrl = env.RUN_URL ?? "";
+    const decision = decideBudget({
+      comments: data.comments,
+      commentId,
+      runId,
+      runAttempt,
+      limit,
+    });
+    if (!decision.allowed) {
+      writeOutputs({
+        allowed: "false",
+        reason: decision.reason,
+        used: String(decision.used),
+      });
+      const summary = [
+        "## /oc: бюджет команд на PR исчерпан",
+        "",
+        `Причина: исчерпан лимит команд /oc на этот PR (${decision.used}/${limit} попыток, включая повторные запуски). Модель не вызывалась.`,
+        `HEAD SHA: ${headSha}`,
+        `Лог запуска: ${runUrl}`,
+      ];
+      writeSummary(summary);
+      console.log(summary.join("\n"));
+      if (!hasExceededNotice(data.comments, commentId)) {
+        await publishComment(
+          env.PR_NUMBER,
+          [
+            exceededMarkerFor(commentId),
+            `⚠️ **Бюджет команд /oc на этот PR исчерпан** (${decision.used}/${limit}).`,
+            "",
+            "Модель не вызывалась: все попытки вызова по командам `/oc` и `/opencode` на этот Pull Request уже израсходованы.",
+            "",
+            `- HEAD SHA: \`${headSha}\``,
+            `- Лог запуска: ${runUrl}`,
+          ].join("\n"),
+        );
+      }
+      return;
+    }
+    if (decision.reason === "reserve") {
+      await publishComment(
+        env.PR_NUMBER,
+        `${markerFor(commentId, runId, runAttempt)}\nРезерв попытки команды /oc (бюджет до вызова модели, использовано слотов: ${decision.used}/${limit}).`,
+      );
+    }
+    writeOutputs({
+      allowed: "true",
+      reason: decision.reason,
+      used: String(decision.used),
+    });
+    console.log(
+      `Бюджет /oc: ${decision.reason}, использовано ${decision.used}/${limit}.`,
+    );
+  } catch (err) {
+    // Fail-closed: ошибка чтения/резервирования запрещает вызов модели.
+    writeOutputs({ allowed: "false", reason: "budget-error" });
+    writeSummary([
+      "## /oc: не удалось проверить бюджет",
+      "",
+      `Причина: ошибка чтения или резервирования бюджета (${err.message}). Модель не вызывалась.`,
+      `Лог запуска: ${env.RUN_URL ?? ""}`,
+    ]);
+    console.error(
+      `::error::Ошибка проверки бюджета /oc, вызов модели запрещён: ${err.message}`,
+    );
+    process.exit(1);
+  }
+}
+
+const invokedAsScript =
+  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (invokedAsScript) {
+  await main();
+}
