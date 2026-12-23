@@ -10,7 +10,8 @@ import { describe, expect, it } from "vitest";
 import { decideBudget, markerFor } from "../scripts/oc-budget.mjs";
 
 const execFileAsync = promisify(execFile);
-const BOT = "github-actions[bot]";
+// Реальный формат gh pr view (GraphQL): login без суффикса [bot].
+const BOT = "github-actions";
 
 function botComment(body: string) {
   return { author: { login: BOT }, body };
@@ -85,6 +86,24 @@ describe("decideBudget: общий бюджет 3 на оба типа комм�
         limit: 3,
       }),
     ).toEqual({ allowed: false, reason: "exceeded", used: 3 });
+  });
+
+  it('принимает также REST-формат логина "github-actions[bot]"', () => {
+    const comments = [
+      {
+        author: { login: "github-actions[bot]" },
+        body: markerFor(101, 9001, 1),
+      },
+    ];
+    expect(
+      decideBudget({
+        comments,
+        commentId: 102,
+        runId: 9002,
+        runAttempt: 1,
+        limit: 3,
+      }),
+    ).toEqual({ allowed: true, reason: "reserve", used: 1 });
   });
 
   it("игнорирует маркеры из пользовательских комментариев", () => {
@@ -175,6 +194,36 @@ describe("oc-budget.mjs CLI (fail-closed)", () => {
     expect(res.output).toContain("allowed=false");
     expect(res.output).toContain("reason=budget-error");
     expect(res.sink).not.toContain("opencode-command-budget:");
+  });
+
+  it("успешный резерв публикует маркер попытки; тот же runAttempt не дублирует", async () => {
+    const empty = { headRefOid: "abc123", comments: [] };
+    const res = await runCli({}, empty);
+    expect(res.code).toBe(0);
+    expect(res.output).toContain("allowed=true");
+    expect(res.output).toContain("reason=reserve");
+    expect(res.sink).toContain(
+      "opencode-command-budget: comment-104 run-9004 attempt-1",
+    );
+
+    const already = {
+      headRefOid: "abc123",
+      comments: [trustedReserve(104, 9004, 1)],
+    };
+    const res2 = await runCli({}, already);
+    expect(res2.code).toBe(0);
+    expect(res2.output).toContain("reason=already-reserved");
+    expect(res2.sink).not.toContain("opencode-command-budget:");
+  });
+
+  it("ошибка публикации резерва запрещает вызов модели", async () => {
+    const res = await runCli(
+      { OC_BUDGET_SINK: join(tmpdir(), "oc-budget-no-such-dir", "sink.txt") },
+      { headRefOid: "abc123", comments: [] },
+    );
+    expect(res.code).toBe(1);
+    expect(res.output).toContain("allowed=false");
+    expect(res.output).toContain("reason=budget-error");
   });
 
   it("обычный Issue: бюджет не применяется, allowed=true", async () => {

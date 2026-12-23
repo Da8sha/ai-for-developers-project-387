@@ -14,6 +14,12 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
+// gh pr view (GraphQL) отдаёт login "github-actions", REST API —
+// "github-actions[bot]"; доверенной считается автоматизация с GITHUB_TOKEN.
+export function isTrustedBot(comment) {
+  const login = comment?.author?.login ?? "";
+  return login.replace(/\[bot\]$/, "") === "github-actions";
+}
 export const TRUSTED_BOT = "github-actions[bot]";
 export const MARKER_PREFIX = "<!-- opencode-command-budget:";
 export const EXCEEDED_PREFIX = "<!-- opencode-command-budget-exceeded:";
@@ -30,7 +36,7 @@ export function exceededMarkerFor(commentId) {
 export function parseTrustedMarkers(comments) {
   const markers = [];
   for (const comment of comments ?? []) {
-    if (comment?.author?.login !== TRUSTED_BOT) continue;
+    if (!isTrustedBot(comment)) continue;
     const body = comment.body ?? "";
     for (const match of body.matchAll(
       /<!-- opencode-command-budget: comment-(\d+) run-(\d+) attempt-(\d+) -->/g,
@@ -48,7 +54,7 @@ export function parseTrustedMarkers(comments) {
 export function hasExceededNotice(comments, commentId) {
   const marker = exceededMarkerFor(commentId);
   return (comments ?? []).some(
-    (c) => c?.author?.login === TRUSTED_BOT && (c.body ?? "").includes(marker),
+    (c) => isTrustedBot(c) && (c.body ?? "").includes(marker),
   );
 }
 
@@ -123,13 +129,18 @@ async function main() {
     console.log("Комментарий не к PR — бюджет /oc не применяется.");
     return;
   }
-  const limit = Number(env.OC_BUDGET_LIMIT ?? "3");
   const commentId = env.COMMENT_ID;
   const runId = env.RUN_ID;
   const runAttempt = env.RUN_ATTEMPT;
+  let headSha = env.HEAD_SHA ?? "unknown";
+  let limit = 3;
   try {
+    limit = Number(env.OC_BUDGET_LIMIT ?? "3");
+    if (!Number.isInteger(limit) || limit <= 0) {
+      throw new Error(`Некорректный OC_BUDGET_LIMIT: ${env.OC_BUDGET_LIMIT}`);
+    }
     const data = await fetchPrData(env.PR_NUMBER);
-    const headSha = data.headRefOid ?? env.HEAD_SHA ?? "unknown";
+    headSha = data.headRefOid ?? headSha;
     const runUrl = env.RUN_URL ?? "";
     const decision = decideBudget({
       comments: data.comments,
@@ -190,6 +201,7 @@ async function main() {
       "## /oc: не удалось проверить бюджет",
       "",
       `Причина: ошибка чтения или резервирования бюджета (${err.message}). Модель не вызывалась.`,
+      `HEAD SHA: ${headSha}`,
       `Лог запуска: ${env.RUN_URL ?? ""}`,
     ]);
     console.error(
